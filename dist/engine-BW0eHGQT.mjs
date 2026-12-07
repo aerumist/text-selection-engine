@@ -759,24 +759,54 @@ const ENGINE_CSS = `
   top: 0;
   left: 0;
   z-index: 2147483645;
-  background: #111827;
-  color: #f9fafb;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.35), 0 4px 10px -4px rgba(0, 0, 0, 0.25);
+  color-scheme: dark;
+  background: rgba(15, 17, 23, 0.94);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+  box-shadow:
+    0 18px 40px -10px rgba(0, 0, 0, 0.5),
+    0 6px 14px -4px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   padding: 4px;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1;
   max-width: calc(100vw - 16px);
   box-sizing: border-box;
   -webkit-user-select: none;
   user-select: none;
   touch-action: manipulation;
+  transform-origin: bottom center;
+}
+
+.tse-toolbar-host[data-placement="below"] {
+  transform-origin: top center;
+}
+
+.tse-toolbar-host[data-tse-mode="note"],
+.tse-toolbar-host[data-tse-mode="custom"] {
+  border-radius: 16px;
+  padding: 8px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .tse-toolbar-host {
-    transition: opacity 120ms ease, transform 120ms ease;
+  .tse-toolbar-host[data-tse-open="true"] {
+    animation: tse-toolbar-pop 140ms ease-out both;
+    animation: tse-toolbar-pop 240ms linear(0, 0.45 15%, 1.06 42%, 0.98 70%, 1) both;
+  }
+}
+
+@keyframes tse-toolbar-pop {
+  from {
+    opacity: 0;
+    scale: 0.93;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
   }
 }
 
@@ -784,22 +814,30 @@ const ENGINE_CSS = `
   display: flex;
   align-items: center;
   gap: 2px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+.tse-toolbar-row::-webkit-scrollbar {
+  display: none;
 }
 
 .tse-toolbar-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  flex: none;
 }
 
 .tse-toolbar-sep {
   display: inline-block;
-  width: 1px;
-  height: 20px;
+  flex: none;
+  width: 0;
+  height: 16px;
   margin: 0 4px;
-  background: rgba(255, 255, 255, 0.18);
-  border-right: 1px solid transparent;
+  border-inline-start: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .tse-toolbar-btn {
@@ -807,36 +845,75 @@ const ENGINE_CSS = `
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-inline-size: 32px;
-  min-block-size: 32px;
-  padding: 0 9px;
+  min-inline-size: 30px;
+  min-block-size: 30px;
+  padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 9999px;
   background: transparent;
-  color: #f9fafb;
+  color: rgba(248, 250, 252, 0.9);
   font: inherit;
   font-weight: 500;
+  letter-spacing: -0.005em;
   cursor: pointer;
   white-space: nowrap;
+  scroll-snap-align: center;
 }
 
-@media (pointer: coarse) {
+.tse-toolbar-btn--icon {
+  padding: 0;
+  min-inline-size: 30px;
+}
+
+.tse-toolbar-icon {
+  flex: none;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
   .tse-toolbar-btn {
-    min-inline-size: 40px;
-    min-block-size: 40px;
-    padding: 0 10px;
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      box-shadow 140ms ease,
+      scale 120ms ease;
   }
 }
 
 @media (hover: hover) {
   .tse-toolbar-btn:hover:not([aria-disabled="true"]) {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.11);
+    color: #ffffff;
+  }
+  .tse-toolbar-btn--danger:hover:not([aria-disabled="true"]) {
+    background: rgba(244, 63, 94, 0.18);
+    color: #fecdd3;
   }
 }
 
-.tse-toolbar-btn[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.2);
-  outline: 1px solid rgba(255, 255, 255, 0.4);
+.tse-toolbar-btn:active:not([aria-disabled="true"]) {
+  scale: 0.94;
+}
+
+.tse-toolbar-btn--highlight[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  background: color-mix(in oklab, var(--tse-active-accent, #eab308) 22%, rgba(255, 255, 255, 0.08));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tse-active-accent, #eab308) 55%, transparent);
+  color: #ffffff;
+}
+
+.tse-toolbar-btn--highlight[aria-pressed="true"] .tse-toolbar-icon {
+  color: var(--tse-active-accent, #facc15);
+}
+
+.tse-toolbar-btn--has-note {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.tse-toolbar-btn--has-note .tse-toolbar-icon {
+  color: #fbbf24;
 }
 
 .tse-toolbar-btn[aria-disabled="true"] {
@@ -850,45 +927,94 @@ const ENGINE_CSS = `
 }
 
 .tse-toolbar-btn--danger {
-  color: #fca5a5;
+  color: #fda4af;
 }
 
-.tse-color-swatch {
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
-  border: 2px solid rgba(255, 255, 255, 0.75);
-  display: inline-block;
-  flex-shrink: 0;
+.tse-toolbar-btn--muted {
+  color: rgba(248, 250, 252, 0.68);
+}
+
+@media (max-width: 320px) {
+  .tse-toolbar-row .tse-toolbar-label {
+    display: none;
+  }
+  .tse-toolbar-row .tse-toolbar-btn {
+    padding: 0;
+    min-inline-size: 32px;
+  }
+  .tse-toolbar-sep {
+    margin: 0 2px;
+  }
+}
+
+@media (pointer: coarse) {
+  .tse-toolbar-btn {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
+  .tse-note-hint {
+    display: none;
+  }
 }
 
 .tse-note-editor {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  width: min(300px, calc(100vw - 32px));
+}
+
+.tse-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.tse-note-title {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  padding: 6px;
-  min-width: min(280px, calc(100vw - 32px));
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(248, 250, 252, 0.92);
+}
+
+.tse-note-title .tse-toolbar-icon {
+  color: #fbbf24;
+}
+
+.tse-note-hint {
+  font-size: 11px;
+  color: rgba(248, 250, 252, 0.48);
 }
 
 .tse-note-textarea {
   width: 100%;
-  min-height: 68px;
-  padding: 7px 9px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: #1f2937;
-  color: #f9fafb;
+  min-height: 76px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
   font: inherit;
   font-size: 13px;
+  line-height: 1.45;
   resize: vertical;
   box-sizing: border-box;
   -webkit-user-select: text;
   user-select: text;
 }
 
+.tse-note-textarea::placeholder {
+  color: rgba(248, 250, 252, 0.42);
+}
+
 .tse-note-textarea:focus-visible {
-  outline: 2px solid #60a5fa;
-  outline-offset: 1px;
+  outline: none;
+  border-color: rgba(96, 165, 250, 0.8);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
 }
 
 .tse-note-actions {
@@ -898,13 +1024,15 @@ const ENGINE_CSS = `
 }
 
 .tse-toolbar-btn--primary {
-  background: #2563eb;
+  background: #3b82f6;
   color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 @media (hover: hover) {
-  .tse-toolbar-btn--primary:hover {
-    background: #1d4ed8;
+  .tse-toolbar-btn--primary:hover:not([aria-disabled="true"]) {
+    background: #2563eb;
+    color: #ffffff;
   }
 }
 
@@ -925,6 +1053,10 @@ const ENGINE_CSS = `
     background: Canvas;
     color: CanvasText;
     border-color: ButtonText;
+    backdrop-filter: none;
+  }
+  .tse-toolbar-sep {
+    border-inline-start-color: ButtonText;
   }
   .tse-toolbar-btn {
     color: ButtonText;
@@ -2733,7 +2865,6 @@ var ToolbarController = class {
 	config;
 	highlightsEnabled;
 	notesEnabled;
-	colors;
 	getContext;
 	onOutsideDismiss;
 	host = null;
@@ -2750,7 +2881,6 @@ var ToolbarController = class {
 		this.config = options.config;
 		this.highlightsEnabled = options.highlightsEnabled;
 		this.notesEnabled = options.notesEnabled;
-		this.colors = options.colors;
 		this.getContext = options.getContext;
 		this.onOutsideDismiss = options.onOutsideDismiss;
 		this.bindGlobalListeners();
@@ -2779,10 +2909,16 @@ var ToolbarController = class {
 			return;
 		}
 		this.ensureHost();
+		const wasVisible = this.visible;
 		this.renderContents(ctx);
 		this.visible = true;
 		this.host.style.display = "block";
 		this.positionHost(anchorRect);
+		if (!wasVisible) {
+			this.host.removeAttribute("data-tse-open");
+			this.host.offsetWidth;
+			this.host.setAttribute("data-tse-open", "true");
+		}
 		this.config.onShow?.(this.host, ctx, anchorRect);
 	}
 	reposition(anchorRect) {
@@ -2795,7 +2931,10 @@ var ToolbarController = class {
 		this.visible = false;
 		this.noteEditing = false;
 		this.currentRect = null;
-		if (this.host) this.host.style.display = "none";
+		if (this.host) {
+			this.host.style.display = "none";
+			this.host.removeAttribute("data-tse-open");
+		}
 		this.config.onHide?.();
 	}
 	ensureHost() {
@@ -2832,6 +2971,7 @@ var ToolbarController = class {
 		this.rovingCleanup?.();
 		this.rovingCleanup = null;
 		if (this.config.render) {
+			this.host.setAttribute("data-tse-mode", "custom");
 			const custom = this.config.render(ctx);
 			this.host.replaceChildren();
 			if (custom) {
@@ -2841,21 +2981,27 @@ var ToolbarController = class {
 			return;
 		}
 		if (this.noteEditing) {
+			this.host.setAttribute("data-tse-mode", "note");
 			this.renderNoteEditor(ctx);
 			return;
 		}
+		this.host.setAttribute("data-tse-mode", "bar");
+		const active = ctx.activeAnnotation;
+		if (active) {
+			const resolvedActive = resolveHighlightColor(active.color ?? "yellow");
+			this.host.style.setProperty("--tse-active-accent", resolvedActive.border);
+		} else this.host.style.removeProperty("--tse-active-accent");
 		const row = markEngineIgnore(document.createElement("div"));
 		row.className = "tse-toolbar-row";
 		const primaryGroup = markEngineIgnore(document.createElement("div"));
 		primaryGroup.className = "tse-toolbar-group";
 		primaryGroup.setAttribute("role", "group");
 		primaryGroup.setAttribute("aria-label", "Annotation actions");
-		const active = ctx.activeAnnotation;
 		const buttons = [];
 		if (this.highlightsEnabled) {
-			const hlBtn = this.createButton(active ? "Highlighted" : "Highlight", active ? "Highlighted" : "Highlight selected text", () => {
+			const hlBtn = this.createIconButton("highlight", "Highlight", "Highlight selected text", () => {
 				if (!active) {
-					if (ctx.actions.highlight()) {
+					if (ctx.actions.highlight("yellow")) {
 						this.announce("Text highlighted");
 						this.renderContents(this.getContext());
 						if (this.currentRect) this.positionHost(this.currentRect);
@@ -2867,64 +3013,45 @@ var ToolbarController = class {
 				}
 			});
 			hlBtn.setAttribute("aria-pressed", active ? "true" : "false");
+			hlBtn.classList.add("tse-toolbar-btn--highlight");
 			primaryGroup.appendChild(hlBtn);
 			buttons.push(hlBtn);
-			const colorGroup = markEngineIgnore(document.createElement("div"));
-			colorGroup.className = "tse-toolbar-group";
-			colorGroup.setAttribute("role", "group");
-			colorGroup.setAttribute("aria-label", "Highlight color");
-			for (const color of this.colors) {
-				const resolved = resolveHighlightColor(color);
-				const swatchBtn = this.createButton("", `Highlight ${color}`, () => {
-					ctx.actions.setColor(color);
-					this.announce(`Highlight color ${color}`);
-					this.renderContents(this.getContext());
-					if (this.currentRect) this.positionHost(this.currentRect);
-				});
-				swatchBtn.setAttribute("aria-pressed", active?.color === color ? "true" : "false");
-				const swatch = markEngineIgnore(document.createElement("span"));
-				swatch.className = "tse-color-swatch";
-				swatch.setAttribute("aria-hidden", "true");
-				swatch.style.backgroundColor = resolved.border;
-				swatchBtn.appendChild(swatch);
-				colorGroup.appendChild(swatchBtn);
-				buttons.push(swatchBtn);
-			}
-			row.appendChild(primaryGroup);
-			row.appendChild(this.createSeparator());
-			row.appendChild(colorGroup);
-		} else row.appendChild(primaryGroup);
+		}
 		if (this.notesEnabled) {
-			const noteLabel = active?.note ? "Edit Note" : "Note";
-			const noteBtn = this.createButton(noteLabel, noteLabel, () => {
+			const hasNote = Boolean(active?.note);
+			const noteLabel = hasNote ? "Edit Note" : "Note";
+			const noteBtn = this.createIconButton("note", hasNote ? "Edit" : "Note", noteLabel, () => {
 				this.noteEditing = true;
 				this.renderContents(this.getContext());
 				if (this.currentRect) this.positionHost(this.currentRect);
 			});
+			if (hasNote) noteBtn.classList.add("tse-toolbar-btn--has-note");
 			primaryGroup.appendChild(noteBtn);
 			buttons.push(noteBtn);
 		}
+		if (primaryGroup.childElementCount > 0) row.appendChild(primaryGroup);
 		const utilGroup = markEngineIgnore(document.createElement("div"));
-		utilGroup.className = "tse-toolbar-group";
+		utilGroup.className = "tse-toolbar-group tse-util-group";
 		utilGroup.setAttribute("role", "group");
 		utilGroup.setAttribute("aria-label", "Selection actions");
 		if (active) {
-			const removeBtn = this.createButton("Remove", "Remove annotation", () => {
+			const removeBtn = this.createIconButton("trash", "", "Remove annotation", () => {
 				ctx.actions.removeAnnotation(active.id);
 				this.announce("Annotation removed");
 				this.hide();
 			});
-			removeBtn.classList.add("tse-toolbar-btn--danger");
+			removeBtn.classList.add("tse-toolbar-btn--icon", "tse-toolbar-btn--danger");
 			utilGroup.appendChild(removeBtn);
 			buttons.push(removeBtn);
 		}
-		const clearBtn = this.createButton("Clear", "Clear selection", () => {
+		const clearBtn = this.createIconButton("close", "", "Clear selection", () => {
 			ctx.actions.clearSelection();
 			this.announce("Selection cleared");
 		});
+		clearBtn.classList.add("tse-toolbar-btn--icon", "tse-toolbar-btn--muted");
 		utilGroup.appendChild(clearBtn);
 		buttons.push(clearBtn);
-		row.appendChild(this.createSeparator());
+		if (row.childElementCount > 0) row.appendChild(this.createSeparator());
 		row.appendChild(utilGroup);
 		this.host.replaceChildren(row);
 		this.setupRovingTabindexFallback(buttons);
@@ -2933,19 +3060,24 @@ var ToolbarController = class {
 		if (!this.host) return;
 		const wrapper = markEngineIgnore(document.createElement("div"));
 		wrapper.className = "tse-note-editor";
+		const header = markEngineIgnore(document.createElement("div"));
+		header.className = "tse-note-header";
+		const titleWrap = markEngineIgnore(document.createElement("span"));
+		titleWrap.className = "tse-note-title";
+		titleWrap.appendChild(this.createIconSvg("note"));
+		const titleText = markEngineIgnore(document.createElement("span"));
+		titleText.textContent = ctx.activeAnnotation?.note ? "Edit study note" : "Add study note";
+		titleWrap.appendChild(titleText);
+		const hint = markEngineIgnore(document.createElement("span"));
+		hint.className = "tse-note-hint";
+		hint.textContent = "Esc to cancel";
+		header.append(titleWrap, hint);
 		const textarea = markEngineIgnore(document.createElement("textarea"));
 		textarea.className = "tse-note-textarea";
 		textarea.placeholder = "Write a study note...";
 		textarea.setAttribute("aria-label", "Annotation note text");
 		textarea.value = ctx.activeAnnotation?.note ?? "";
-		const actionsRow = markEngineIgnore(document.createElement("div"));
-		actionsRow.className = "tse-note-actions";
-		const cancelBtn = this.createButton("Cancel", "Cancel note editing", () => {
-			this.noteEditing = false;
-			this.renderContents(this.getContext());
-			if (this.currentRect) this.positionHost(this.currentRect);
-		});
-		const saveBtn = this.createButton("Save Note", "Save note", () => {
+		const commitNote = () => {
 			const value = textarea.value.trim();
 			if (value) {
 				ctx.actions.addOrEditNote(value);
@@ -2958,13 +3090,70 @@ var ToolbarController = class {
 				this.announce("Note removed");
 				this.hide();
 			}
+		};
+		textarea.addEventListener("keydown", (e) => {
+			if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+				e.preventDefault();
+				commitNote();
+			}
 		});
+		const actionsRow = markEngineIgnore(document.createElement("div"));
+		actionsRow.className = "tse-note-actions";
+		const cancelBtn = this.createButton("Cancel", "Cancel note editing", () => {
+			this.noteEditing = false;
+			this.renderContents(this.getContext());
+			if (this.currentRect) this.positionHost(this.currentRect);
+		});
+		cancelBtn.classList.add("tse-toolbar-btn--muted");
+		const saveBtn = this.createButton("Save Note", "Save note", commitNote);
 		saveBtn.classList.add("tse-toolbar-btn--primary");
 		actionsRow.append(cancelBtn, saveBtn);
-		wrapper.append(textarea, actionsRow);
+		wrapper.append(header, textarea, actionsRow);
 		this.host.replaceChildren(wrapper);
 		if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => textarea.focus());
 		else textarea.focus();
+	}
+	createIconButton(icon, label, ariaLabel, onClick) {
+		const btn = this.createButton("", ariaLabel, onClick);
+		btn.appendChild(this.createIconSvg(icon));
+		if (label) {
+			const span = markEngineIgnore(document.createElement("span"));
+			span.className = "tse-toolbar-label";
+			span.textContent = label;
+			btn.appendChild(span);
+		}
+		return btn;
+	}
+	createIconSvg(icon) {
+		const SVG_NS = "http://www.w3.org/2000/svg";
+		const svg = document.createElementNS(SVG_NS, "svg");
+		svg.setAttribute("data-tse-ignore", "true");
+		svg.setAttribute("viewBox", "0 0 24 24");
+		svg.setAttribute("width", "15");
+		svg.setAttribute("height", "15");
+		svg.setAttribute("fill", "none");
+		svg.setAttribute("stroke", "currentColor");
+		svg.setAttribute("stroke-width", "2");
+		svg.setAttribute("stroke-linecap", "round");
+		svg.setAttribute("stroke-linejoin", "round");
+		svg.setAttribute("aria-hidden", "true");
+		svg.setAttribute("focusable", "false");
+		svg.setAttribute("class", "tse-toolbar-icon");
+		for (const d of {
+			highlight: ["m9 11-6 6v3h9l3-3", "m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"],
+			note: ["M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z", "M15 3v4a2 2 0 0 0 2 2h4"],
+			trash: [
+				"M3 6h18",
+				"M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6",
+				"M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"
+			],
+			close: ["M18 6 6 18", "m6 6 12 12"]
+		}[icon]) {
+			const path = document.createElementNS(SVG_NS, "path");
+			path.setAttribute("d", d);
+			svg.appendChild(path);
+		}
+		return svg;
 	}
 	createButton(label, ariaLabel, onClick) {
 		const btn = markEngineIgnore(document.createElement("button"));
@@ -3022,8 +3211,8 @@ var ToolbarController = class {
 		const hostRect = this.host.getBoundingClientRect();
 		const pos = computeToolbarPosition({
 			anchorRect,
-			toolbarWidth: hostRect.width || 240,
-			toolbarHeight: hostRect.height || 44,
+			toolbarWidth: this.host.offsetWidth || hostRect.width || 240,
+			toolbarHeight: this.host.offsetHeight || hostRect.height || 44,
 			preferredPlacement: this.config.placement ?? "above",
 			gap: this.config.offset ?? 10
 		});

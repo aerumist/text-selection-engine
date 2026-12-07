@@ -183,10 +183,12 @@ describe('Annotations, Persistence, Overlay Fallback & Toolbar', () => {
     expect(toolbar).not.toBeNull()
     expect(toolbar.getAttribute('role')).toBe('toolbar')
     expect(toolbar.style.display).toBe('block')
+    expect(toolbar.querySelector('[aria-label="Highlight color"]')).toBeNull()
 
     const hlBtn = toolbar.querySelector('button[aria-label="Highlight selected text"]') as HTMLButtonElement
     hlBtn.click()
     expect(annotator.getAnnotations().length).toBe(1)
+    expect(annotator.getAnnotations()[0]!.color).toBe('yellow')
 
     const noteBtn = toolbar.querySelector('button[aria-label="Note"]') as HTMLButtonElement
     noteBtn.click()

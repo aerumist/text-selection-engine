@@ -1,7 +1,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -40,7 +40,11 @@ export function createDemoServer() {
   })
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+
+if (isDirectRun) {
   const server = createDemoServer()
   server.listen(port, '127.0.0.1', () => {
     console.log(`Demo server listening at http://127.0.0.1:${port}`)
