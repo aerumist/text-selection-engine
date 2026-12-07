@@ -1,0 +1,173 @@
+import { isEditableTarget, isInteractiveTarget } from '../utils/dom'
+import { GestureRecognizer, type GesturePoint } from './gesture-recognizer'
+
+export interface PointerControllerOptions {
+  container: HTMLElement
+  enabled: boolean
+  longPressDuration: number
+  movementTolerance: number
+  desktopDragSelection: boolean
+  doubleClickWordSelection: boolean
+  suppressContextMenu: 'touch' | 'always' | 'never'
+  onLongPress: (point: GesturePoint) => boolean
+  onDragStart: (point: GesturePoint) => void
+  onDragMove: (point: GesturePoint) => void
+  onDragEnd: (point: GesturePoint) => void
+  onDragCancel: () => void
+  onDoubleClick: (point: { clientX: number; clientY: number; target: EventTarget | null }) => void
+  onTap: (point: GesturePoint, event: PointerEvent) => void
+}
+
+export class PointerController {
+  private readonly container: HTMLElement
+  private readonly suppressContextMenu: 'touch' | 'always' | 'never'
+  private readonly recognizer: GestureRecognizer
+  private readonly cleanups: Array<() => void> = []
+  private enabled: boolean
+
+  constructor(options: PointerControllerOptions) {
+    this.container = options.container
+    this.enabled = options.enabled
+    this.suppressContextMenu = options.suppressContextMenu
+
+    this.recognizer = new GestureRecognizer({
+      longPressDuration: options.longPressDuration,
+      movementTolerance: options.movementTolerance,
+      desktopDragSelection: options.desktopDragSelection,
+      doubleClickWordSelection: options.doubleClickWordSelection,
+      onLongPress: options.onLongPress,
+      onDragStart: options.onDragStart,
+      onDragMove: options.onDragMove,
+      onDragEnd: options.onDragEnd,
+      onDragCancel: options.onDragCancel,
+      onDoubleClick: options.onDoubleClick,
+      onTap: options.onTap,
+    })
+
+    if (this.enabled) {
+      this.applySuppressionClasses()
+    }
+    this.bindEvents()
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled
+    if (enabled) {
+      this.applySuppressionClasses()
+    } else {
+      this.recognizer.cancelActiveGesture()
+      this.removeSuppressionClasses()
+    }
+  }
+
+  private applySuppressionClasses(): void {
+    this.container.classList.add('custom-selectable', 'tse-selectable')
+  }
+
+  private removeSuppressionClasses(): void {
+    this.container.classList.remove('custom-selectable', 'tse-selectable')
+  }
+
+  private bindEvents(): void {
+    const onPointerDown = (e: PointerEvent) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      // For mouse clicks on buttons/inputs, preserve native control interaction;
+      // allow drag/long-press on links while preserving simple clicks on links.
+      if (
+        e.pointerType === 'mouse' &&
+        e.target instanceof Element &&
+        e.target.closest('button, input, textarea, select, [role="button"]') &&
+        this.container.contains(e.target)
+      ) {
+        return
+      }
+      this.recognizer.handlePointerDown(e)
+    }
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!this.enabled) return
+      this.recognizer.handlePointerMove(e)
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!this.enabled) return
+      this.recognizer.handlePointerUp(e)
+    }
+
+    const onPointerCancel = (e: PointerEvent) => {
+      if (!this.enabled) return
+      this.recognizer.handlePointerCancel(e)
+    }
+
+    const onDoubleClick = (e: MouseEvent) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      if (
+        e.target instanceof Element &&
+        e.target.closest('button, input, textarea, select, [role="button"]')
+      ) {
+        return
+      }
+      this.recognizer.handleDoubleClick(e)
+    }
+
+    const onSelectStart = (e: Event) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      e.preventDefault()
+    }
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      if (this.suppressContextMenu === 'never') return
+      if (
+        this.suppressContextMenu === 'always' ||
+        this.recognizer.wasLastPointerTouch ||
+        this.recognizer.isGestureActive
+      ) {
+        e.preventDefault()
+      }
+    }
+
+    const onClickCapture = (e: MouseEvent) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      // Suppress synthetic click after long-press or drag selection so links inside text don't navigate
+      if (this.recognizer.shouldSuppressClick() && isInteractiveTarget(e.target, this.container)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+
+    this.container.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerCancel)
+    this.container.addEventListener('dblclick', onDoubleClick)
+    this.container.addEventListener('selectstart', onSelectStart)
+    this.container.addEventListener('contextmenu', onContextMenu)
+    this.container.addEventListener('click', onClickCapture, true)
+
+    this.cleanups.push(() => {
+      this.container.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerCancel)
+      this.container.removeEventListener('dblclick', onDoubleClick)
+      this.container.removeEventListener('selectstart', onSelectStart)
+      this.container.removeEventListener('contextmenu', onContextMenu)
+      this.container.removeEventListener('click', onClickCapture, true)
+    })
+  }
+
+  destroy(): void {
+    this.recognizer.destroy()
+    this.removeSuppressionClasses()
+    for (const cleanup of this.cleanups) {
+      cleanup()
+    }
+    this.cleanups.length = 0
+  }
+}
