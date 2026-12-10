@@ -88,6 +88,7 @@ const ENGINE_CSS = `
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  touch-action: manipulation;
 }
 
 .custom-selectable input,
@@ -123,7 +124,6 @@ const ENGINE_CSS = `
   position: absolute;
   border-radius: 2px;
   pointer-events: none;
-  mix-blend-mode: multiply;
 }
 
 .tse-note-underline {
@@ -488,6 +488,7 @@ const ENGINE_CSS = `
   box-sizing: border-box;
   -webkit-user-select: text;
   user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .tse-note-textarea::placeholder {
@@ -553,6 +554,25 @@ const ENGINE_CSS = `
   .tse-handle-knob {
     background: Highlight;
     border-color: Canvas;
+    forced-color-adjust: none;
+  }
+  .tse-selection-rect {
+    background-color: Highlight;
+    opacity: 0.35;
+    forced-color-adjust: none;
+  }
+  .tse-highlight-rect {
+    outline: 1px solid Highlight;
+    opacity: 0.45;
+    forced-color-adjust: none;
+  }
+  .tse-note-underline {
+    border-bottom-color: Highlight;
+    forced-color-adjust: none;
+  }
+  .tse-note-badge {
+    background: Highlight;
+    color: HighlightText;
     forced-color-adjust: none;
   }
 }

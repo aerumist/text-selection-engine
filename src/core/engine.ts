@@ -97,6 +97,7 @@ class TextAnnotatorImpl implements TextAnnotator {
       this.container,
       this.instanceId,
       options.renderMode ?? 'auto',
+      { selectionEnabled },
     )
 
     this.selectionManager = new SelectionManager({
@@ -193,7 +194,11 @@ class TextAnnotatorImpl implements TextAnnotator {
       onDragStart: (point) => {
         if (this.destroyed) return
         this.toolbarController?.hide()
-        this.selectionManager.startDragAtPoint(point.clientX, point.clientY)
+        if (point.fromLongPress) {
+          this.selectionManager.startDragFromSelection(point.clientX, point.clientY)
+        } else {
+          this.selectionManager.startDragAtPoint(point.clientX, point.clientY)
+        }
       },
       onDragMove: (point) => {
         if (this.destroyed) return

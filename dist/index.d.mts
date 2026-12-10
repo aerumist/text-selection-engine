@@ -128,6 +128,11 @@ export declare function getSelectionClientRects(range: Range): DOMRect[];
 export declare function getSelectionBoundingRect(rects: readonly DOMRect[]): DOMRect | null;
 export declare function getHandleAnchorPoints(rects: readonly DOMRect[]): HandleAnchorPoints | null;
 export declare function supportsCustomHighlightApi(): boolean;
+/**
+ * Detects WebKit engines (Safari, iPadOS/iOS browsers including WKWebView/CriOS, and Playwright WebKit)
+ * where `::highlight()` is suppressed inside `user-select: none` containers (WebKit Bug #278455).
+ */
+export declare function isWebKitBrowser(): boolean;
 interface ViewportBounds {
   left: number;
   top: number;

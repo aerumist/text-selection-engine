@@ -23,7 +23,7 @@ export {
   getSelectionBoundingRect,
   getSelectionClientRects,
 } from './selection/selection-geometry'
-export { supportsCustomHighlightApi } from './rendering/overlay-manager'
+export { isWebKitBrowser, supportsCustomHighlightApi } from './rendering/overlay-manager'
 export { computeToolbarPosition, getVisualViewportBounds } from './toolbar/toolbar-positioner'
 export {
   countGraphemes,

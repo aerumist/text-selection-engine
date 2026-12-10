@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { createTextAnnotator, type TextSelection } from '../src'
+import { buildTextMap, createTextAnnotator, resolvePointToOffset, type TextSelection } from '../src'
 
 function dispatchPointer(
   target: EventTarget,
@@ -33,6 +33,55 @@ function mockCaretRangeForTextNode(node: Text, offsetByX: (x: number) => number)
     range.setStart(node, off)
     range.collapse(true)
     return range
+  }
+}
+
+function setupLinearGeometry(container: HTMLElement) {
+  vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 400,
+    bottom: 100,
+    width: 400,
+    height: 100,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect)
+  ;(Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect = function (
+    this: Range,
+  ) {
+    const start = this.startOffset
+    return {
+      left: start * 10,
+      top: 10,
+      right: start * 10 + 10,
+      bottom: 30,
+      width: 10,
+      height: 20,
+      x: start * 10,
+      y: 10,
+      toJSON: () => ({}),
+    }
+  }
+  ;(Range.prototype as unknown as Record<string, unknown>).getClientRects = function (
+    this: Range,
+  ) {
+    const left = this.startOffset * 10
+    const width = (this.endOffset - this.startOffset) * 10
+    return [
+      {
+        left,
+        top: 10,
+        right: left + width,
+        bottom: 30,
+        width,
+        height: 20,
+        x: left,
+        y: 10,
+        toJSON: () => ({}),
+      },
+    ]
   }
 }
 
@@ -412,5 +461,156 @@ describe('Custom Text Selection Engine', () => {
     expect(document.querySelector('.tse-handles-layer')).toBeNull()
     expect(document.querySelector('.tse-toolbar-host')).toBeNull()
     expect(document.getElementById('tse-engine-styles')).toBeNull()
+  })
+
+  test('preserves long-press selection, handles, and toolbar when pointercancel fires after longPressFired', () => {
+    vi.useFakeTimers()
+
+    const container = document.createElement('div')
+    const p = document.createElement('p')
+    const textNode = document.createTextNode('Academic reading passage')
+    p.appendChild(textNode)
+    container.appendChild(p)
+    document.body.appendChild(container)
+
+    setupLinearGeometry(container)
+    mockCaretRangeForTextNode(textNode, (x) => Math.floor(x / 10))
+
+    let cancelCount = 0
+    const annotator = createTextAnnotator({
+      container,
+      passageId: 'p-pointercancel',
+      renderMode: 'overlay',
+      selection: { longPressDuration: 400, movementTolerance: 10 },
+      onSelectionCancel: () => {
+        cancelCount += 1
+      },
+    })
+    cleanups.push(() => annotator.destroy())
+
+    // Long-press on "Academic" (x=25 -> offset 2)
+    dispatchPointer(p, 'pointerdown', { pointerId: 11, pointerType: 'touch', clientX: 25, clientY: 15 })
+    vi.advanceTimersByTime(400)
+
+    expect(annotator.getSelection()?.selectedText).toBe('Academic')
+    const toolbar = document.querySelector('.tse-toolbar-host') as HTMLElement
+    const handlesLayer = document.querySelector('.tse-handles-layer') as HTMLElement
+    expect(toolbar.style.display).toBe('block')
+    expect(handlesLayer.style.display).toBe('block')
+
+    // iPadOS WKWebView dispatches pointercancel at ~450ms while finger is still down
+    dispatchPointer(window, 'pointercancel', { pointerId: 11, pointerType: 'touch', clientX: 0, clientY: 0 })
+
+    expect(cancelCount).toBe(0)
+    expect(annotator.getSelection()?.selectedText).toBe('Academic')
+    expect(toolbar.style.display).toBe('block')
+    expect(handlesLayer.style.display).toBe('block')
+
+    // Also verify touch drag extension after long-press and pointercancel preserves extended selection
+    dispatchPointer(p, 'pointerdown', { pointerId: 12, pointerType: 'touch', clientX: 25, clientY: 15 })
+    vi.advanceTimersByTime(400)
+    expect(annotator.getSelection()?.selectedText).toBe('Academic')
+
+    // Drag right to offset 16 ("Academic reading")
+    dispatchPointer(window, 'pointermove', { pointerId: 12, pointerType: 'touch', clientX: 160, clientY: 15 })
+    vi.advanceTimersByTime(32)
+    expect(annotator.getSelection()?.selectedText).toBe('Academic reading')
+
+    // pointercancel arrives during touch drag after long-press -> keeps extended selection and restores toolbar
+    dispatchPointer(window, 'pointercancel', { pointerId: 12, pointerType: 'touch', clientX: 0, clientY: 0 })
+    expect(cancelCount).toBe(0)
+    expect(annotator.getSelection()?.selectedText).toBe('Academic reading')
+    expect(toolbar.style.display).toBe('block')
+  })
+
+  test('supports Apple Pencil (pointerType === "pen") drag selection and double-click', () => {
+    vi.useFakeTimers()
+
+    const container = document.createElement('div')
+    const p = document.createElement('p')
+    const textNode = document.createTextNode('First second third')
+    p.appendChild(textNode)
+    container.appendChild(p)
+    document.body.appendChild(container)
+
+    setupLinearGeometry(container)
+    mockCaretRangeForTextNode(textNode, (x) => Math.floor(x / 10))
+
+    const annotator = createTextAnnotator({
+      container,
+      passageId: 'p-pen',
+      renderMode: 'overlay',
+    })
+    cleanups.push(() => annotator.destroy())
+
+    // Forward pen drag from offset 6 ("second") to offset 12
+    dispatchPointer(p, 'pointerdown', { pointerId: 30, pointerType: 'pen', clientX: 60, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 30, pointerType: 'pen', clientX: 120, clientY: 15 })
+    vi.advanceTimersByTime(32)
+    dispatchPointer(window, 'pointerup', { pointerId: 30, pointerType: 'pen', clientX: 120, clientY: 15 })
+
+    expect(annotator.getSelection()).toEqual({
+      passageId: 'p-pen',
+      startOffset: 6,
+      endOffset: 12,
+      selectedText: 'second',
+      direction: 'forward',
+    })
+
+    // Backward pen drag from offset 18 to offset 13 ("third")
+    dispatchPointer(p, 'pointerdown', { pointerId: 31, pointerType: 'pen', clientX: 180, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 31, pointerType: 'pen', clientX: 130, clientY: 15 })
+    vi.advanceTimersByTime(32)
+    dispatchPointer(window, 'pointerup', { pointerId: 31, pointerType: 'pen', clientX: 130, clientY: 15 })
+
+    expect(annotator.getSelection()).toEqual({
+      passageId: 'p-pen',
+      startOffset: 13,
+      endOffset: 18,
+      selectedText: 'third',
+      direction: 'backward',
+    })
+  })
+
+  test('resolvePointToOffset falls back to geometry when caretRangeFromPoint returns null or Element at offset 0', () => {
+    const container = document.createElement('div')
+    const p = document.createElement('p')
+    const textNode = document.createTextNode('Academic reading passage')
+    p.appendChild(textNode)
+    container.appendChild(p)
+    document.body.appendChild(container)
+
+    setupLinearGeometry(container)
+    const textMap = buildTextMap(container)
+
+    // Case 1: WebKit returns an ancestor Element at offset 0 under -webkit-user-select: none
+    ;(document as unknown as Record<string, unknown>).caretRangeFromPoint = () => {
+      const range = document.createRange()
+      range.setStart(p, 0)
+      range.collapse(true)
+      return range
+    }
+
+    // Tap on "reading" at x=115 (offset 11), far from offset 0
+    const wordHitFromElement = resolvePointToOffset(textMap, container, 115, 20, {
+      forWordHitTest: true,
+    })
+    expect(wordHitFromElement).toBe(11)
+
+    const dragHitFromElement = resolvePointToOffset(textMap, container, 117, 20)
+    expect(dragHitFromElement).toBe(12)
+
+    // Element hit right on char 0 (x=5, y=20) is still accepted
+    const firstCharHit = resolvePointToOffset(textMap, container, 5, 20, {
+      forWordHitTest: true,
+    })
+    expect(firstCharHit).toBe(0)
+
+    // Case 2: WebKit returns null
+    ;(document as unknown as Record<string, unknown>).caretRangeFromPoint = () => null
+    const wordHitFromNull = resolvePointToOffset(textMap, container, 115, 20, {
+      forWordHitTest: true,
+    })
+    expect(wordHitFromNull).toBe(11)
   })
 })

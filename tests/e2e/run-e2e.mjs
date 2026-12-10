@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { chromium } from 'playwright-core'
+import fs from 'node:fs'
+import { chromium, webkit } from 'playwright-core'
 import { createDemoServer } from '../../examples/serve.mjs'
 
 const CHROMIUM_PATH = process.env.CHROMIUM_PATH ?? '/usr/bin/chromium'
@@ -281,11 +282,291 @@ async function run() {
     assert.ok(toolbarBox.x + toolbarBox.width <= 1280)
 
     await desktopContext.close()
+
+    // 3. iPadOS / WebKit behavior emulation suite (overlay fallback, pointercancel resilience,
+    //    post-long-press touch drag, Apple Pencil 'pen' drag, Element-at-0 caretRangeFromPoint,
+    //    and synchronous note textarea focus)
+    await runIpadBehaviorsSuite(browser, baseUrl, true)
+
+    // 4. Real Playwright WebKit iPad emulation (when WebKit binary is installed)
+    const webkitExe = webkit.executablePath()
+    if (webkitExe && fs.existsSync(webkitExe)) {
+      const wkBrowser = await webkit.launch({ headless: true })
+      try {
+        await runIpadBehaviorsSuite(wkBrowser, baseUrl, false)
+        console.log('E2E Playwright WebKit iPad tests passed!')
+      } finally {
+        await wkBrowser.close()
+      }
+    } else {
+      console.log(
+        `Skipping native Playwright WebKit E2E launch (binary not installed at ${webkitExe}); simulated iPadOS WebKit suite passed in Chromium.`,
+      )
+    }
+
     console.log('E2E Playwright Chromium tests passed!')
   } finally {
     await browser.close()
     server.close()
   }
+}
+
+async function runIpadBehaviorsSuite(targetBrowser, baseUrl, simulateWebKitCaretQuirk) {
+  const ipadContext = await targetBrowser.newContext({
+    viewport: { width: 820, height: 1180 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (iPad; CPU OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1',
+  })
+  const page = await ipadContext.newPage()
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+
+  await page.addInitScript(() => {
+    try {
+      Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
+        configurable: true,
+        get: () => 5,
+      })
+    } catch {
+      // Ignore if non-configurable
+    }
+  })
+
+  if (simulateWebKitCaretQuirk) {
+    // Emulate WebKit Bug under -webkit-user-select: none where caretRangeFromPoint returns
+    // an ancestor Element at offset 0 instead of a Text node.
+    await page.addInitScript(() => {
+      document.caretRangeFromPoint = (x, y) => {
+        const el = document.elementFromPoint(x, y)
+        const target = el?.closest?.('#passage-1, #passage-2') ?? document.body
+        const r = document.createRange()
+        r.setStart(target, 0)
+        r.collapse(true)
+        return r
+      }
+    })
+  }
+
+  await page.goto(baseUrl, { waitUntil: 'networkidle' })
+
+  // A. In auto renderMode on WebKit/iPadOS with user-select: none, overlay fallback must be chosen
+  const ptPermeable = await getWordPoint(page, '#passage-1', 'permeable')
+  assert.ok(ptPermeable, 'Should locate word permeable')
+
+  await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y)
+    el.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 101,
+        pointerType: 'touch',
+        clientX: x,
+        clientY: y,
+      }),
+    )
+  }, ptPermeable)
+  await page.waitForTimeout(440)
+
+  // WebKit dispatches pointercancel at ~450ms while finger is still down
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PointerEvent('pointercancel', {
+        bubbles: true,
+        pointerId: 101,
+        pointerType: 'touch',
+        clientX: 0,
+        clientY: 0,
+      }),
+    )
+  })
+
+  const afterCancelState = await page.evaluate(() => ({
+    selection: window.__annotator1.getSelection(),
+    overlayRects: document.querySelectorAll('#passage-1 .tse-selection-rect').length,
+    toolbarDisplay: getComputedStyle(
+      document.querySelector('.tse-toolbar-host[data-tse-passage="ielts-passage-1"]'),
+    ).display,
+    handlesDisplay: getComputedStyle(
+      document.querySelector('.tse-handles-layer[data-tse-passage="ielts-passage-1"]'),
+    ).display,
+  }))
+
+  assert.equal(afterCancelState.selection?.selectedText, 'permeable')
+  assert.ok(afterCancelState.overlayRects > 0, 'WebKit auto mode must render overlay selection rects')
+  assert.equal(afterCancelState.toolbarDisplay, 'block', 'Toolbar must stay open after pointercancel')
+  assert.equal(afterCancelState.handlesDisplay, 'block', 'Handles must stay visible after pointercancel')
+
+  // B. Verify synchronous textarea focus when clicking Note button in toolbar
+  const syncFocusOk = await page.evaluate(() => {
+    const tb = document.querySelector('.tse-toolbar-host[data-tse-passage="ielts-passage-1"]')
+    const noteBtn = tb.querySelector('button[aria-label="Note"]')
+    noteBtn.click()
+    const ta = tb.querySelector('.tse-note-textarea')
+    return Boolean(ta && document.activeElement === ta)
+  })
+  assert.equal(syncFocusOk, true, 'Note textarea must be focused synchronously inside click handler')
+
+  // Save the note and verify overlay highlight + note badge render, then tap highlight to re-open
+  const tb1 = page.locator('.tse-toolbar-host[data-tse-passage="ielts-passage-1"]')
+  await tb1.locator('.tse-note-textarea').fill('iPad note')
+  await tb1.locator('button[aria-label="Save note"]').click()
+
+  const badgeCount = await page.locator('#passage-1 .tse-note-badge').count()
+  assert.equal(badgeCount, 1, 'Overlay mode must render note badge')
+
+  // Clear selection, then tap on the highlighted word "permeable" (even with Element-at-0 caret quirk)
+  await page.evaluate(() => window.__annotator1.clearSelection())
+  await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y)
+    el.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 102,
+        pointerType: 'touch',
+        clientX: x,
+        clientY: y,
+      }),
+    )
+    window.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 102,
+        pointerType: 'touch',
+        clientX: x,
+        clientY: y,
+      }),
+    )
+  }, ptPermeable)
+
+  const tappedAnnSel = await page.evaluate(() => window.__annotator1.getSelection())
+  assert.equal(tappedAnnSel?.selectedText, 'permeable', 'Tapping highlight must re-select annotation')
+
+  // C. Touch drag extension after long-press
+  await page.evaluate(() => window.__annotator1.clearSelection())
+  const ptAsphalt = await getWordPoint(page, '#passage-1', 'asphalt')
+  const ptConcrete = await getWordPoint(page, '#passage-1', 'concrete')
+  assert.ok(ptAsphalt && ptConcrete)
+
+  await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y)
+    el.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 103,
+        pointerType: 'touch',
+        clientX: x,
+        clientY: y,
+      }),
+    )
+  }, ptAsphalt)
+  await page.waitForTimeout(440)
+  await page.evaluate(
+    ({ x, y }) => {
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          pointerId: 103,
+          pointerType: 'touch',
+          clientX: x,
+          clientY: y,
+        }),
+      )
+    },
+    { x: ptConcrete.rect.right, y: ptConcrete.y },
+  )
+  await page.waitForTimeout(40)
+  await page.evaluate(
+    ({ x, y }) => {
+      window.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerId: 103,
+          pointerType: 'touch',
+          clientX: x,
+          clientY: y,
+        }),
+      )
+    },
+    { x: ptConcrete.rect.right, y: ptConcrete.y },
+  )
+
+  const touchDragSel = await page.evaluate(() => window.__annotator1.getSelection())
+  assert.ok(
+    touchDragSel &&
+      touchDragSel.selectedText.includes('asphalt') &&
+      touchDragSel.selectedText.includes('concrete'),
+    `Expected long-press touch drag extension, got: ${touchDragSel?.selectedText}`,
+  )
+
+  // D. Apple Pencil (pointerType === 'pen') drag selection on passage 2
+  await page.locator('#passage-2').scrollIntoViewIfNeeded()
+  const ptPolynesian = await getWordPoint(page, '#passage-2', 'Polynesian')
+  const ptNavigators = await getWordPoint(page, '#passage-2', 'navigators')
+  await page.evaluate(
+    ({ sx, sy, ex, ey }) => {
+      const el = document.elementFromPoint(sx, sy)
+      el.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 104,
+          pointerType: 'pen',
+          clientX: sx,
+          clientY: sy,
+        }),
+      )
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          pointerId: 104,
+          pointerType: 'pen',
+          clientX: ex,
+          clientY: ey,
+        }),
+      )
+    },
+    {
+      sx: ptPolynesian.rect.left + 2,
+      sy: ptPolynesian.y,
+      ex: ptNavigators.rect.right - 2,
+      ey: ptNavigators.y,
+    },
+  )
+  await page.waitForTimeout(40)
+  await page.evaluate(
+    ({ ex, ey }) => {
+      window.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerId: 104,
+          pointerType: 'pen',
+          clientX: ex,
+          clientY: ey,
+        }),
+      )
+    },
+    { ex: ptNavigators.rect.right - 2, ey: ptNavigators.y },
+  )
+
+  const penSel = await page.evaluate(() => window.__annotator2.getSelection())
+  assert.ok(
+    penSel && penSel.selectedText.includes('Polynesian navigators'),
+    `Expected Apple Pencil pen drag selection, got: ${penSel?.selectedText}`,
+  )
+
+  // E. Verify normal vertical scrolling in overflow-y: auto container still works
+  const scrollResult = await page.evaluate(() => {
+    const p1 = document.getElementById('passage-1')
+    p1.style.maxHeight = '140px'
+    const before = p1.scrollTop
+    p1.scrollTop = 60
+    return { before, after: p1.scrollTop }
+  })
+  assert.ok(scrollResult.after > scrollResult.before, 'Container vertical scroll must remain functional')
+
+  assert.deepEqual(errors, [], 'iPadOS WebKit suite should have no uncaught page errors')
+  await ipadContext.close()
 }
 
 run().catch((err) => {

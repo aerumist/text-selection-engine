@@ -127,6 +127,31 @@ export interface ResolvePointOptions {
   hitSlop?: number
 }
 
+function verifyWordHitOffset(
+  textMap: TextMap,
+  offset: number,
+  clientX: number,
+  clientY: number,
+  slop: number,
+): number | null {
+  const rightRect = getCharacterRect(textMap, offset)
+  const leftRect = getCharacterRect(textMap, offset - 1)
+
+  if (leftRect && pointInRect(clientX, clientY, leftRect, 2)) {
+    return offset - 1
+  }
+  if (rightRect && pointInRect(clientX, clientY, rightRect, 2)) {
+    return offset
+  }
+  if (leftRect && pointInRect(clientX, clientY, leftRect, slop)) {
+    return offset - 1
+  }
+  if (rightRect && pointInRect(clientX, clientY, rightRect, slop)) {
+    return offset
+  }
+  return null
+}
+
 /**
  * Resolves viewport coordinates `(clientX, clientY)` to a normalized `TextMap` character offset.
  */
@@ -156,41 +181,41 @@ export function resolvePointToOffset(
     ? clientY
     : clamp(clientY, containerRect.top + 1, Math.max(containerRect.top + 1, containerRect.bottom - 1))
 
+  let caretNode: Node | null = null
   let caretOffset: number | null = null
 
   if (typeof doc.caretPositionFromPoint === 'function') {
     const pos = doc.caretPositionFromPoint(probeX, probeY)
     if (pos && container.contains(pos.offsetNode)) {
+      caretNode = pos.offsetNode
       caretOffset = textMap.domPointToCharOffset(pos.offsetNode, pos.offset)
     }
   } else if (typeof doc.caretRangeFromPoint === 'function') {
     const range = doc.caretRangeFromPoint(probeX, probeY)
     if (range && container.contains(range.startContainer)) {
+      caretNode = range.startContainer
       caretOffset = textMap.domPointToCharOffset(range.startContainer, range.startOffset)
+    }
+  }
+
+  // On WebKit under `user-select: none`, caretRangeFromPoint() frequently returns an ancestor
+  // Element at offset 0 instead of a Text node. Only accept a non-Text caret hit when the
+  // resolved character rect is actually near the pointer; otherwise fall back to geometry.
+  if (caretOffset !== null && caretNode !== null && caretNode.nodeType !== Node.TEXT_NODE) {
+    const slop = options.hitSlop ?? 12
+    const rightRect = getCharacterRect(textMap, caretOffset)
+    const leftRect = getCharacterRect(textMap, caretOffset - 1)
+    const nearPointer =
+      (leftRect !== null && pointInRect(probeX, probeY, leftRect, slop)) ||
+      (rightRect !== null && pointInRect(probeX, probeY, rightRect, slop))
+    if (!nearPointer) {
+      caretOffset = null
     }
   }
 
   if (caretOffset !== null) {
     if (options.forWordHitTest) {
-      // Check whether the glyph at `caretOffset` or `caretOffset - 1` contains the pointer.
-      const rightRect = getCharacterRect(textMap, caretOffset)
-      const leftRect = getCharacterRect(textMap, caretOffset - 1)
-      const slop = options.hitSlop ?? 8
-
-      if (leftRect && pointInRect(clientX, clientY, leftRect, 2)) {
-        return caretOffset - 1
-      }
-      if (rightRect && pointInRect(clientX, clientY, rightRect, 2)) {
-        return caretOffset
-      }
-      if (leftRect && pointInRect(clientX, clientY, leftRect, slop)) {
-        return caretOffset - 1
-      }
-      if (rightRect && pointInRect(clientX, clientY, rightRect, slop)) {
-        return caretOffset
-      }
-      // Pointer is in blank margin / line padding away from text glyphs
-      return null
+      return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 8)
     }
 
     return clamp(caretOffset, 0, textMap.charLength)
@@ -200,13 +225,7 @@ export function resolvePointToOffset(
     // Geometry check with hitSlop
     const candidate = findNearestOffsetByGeometry(textMap, clientX, clientY)
     if (candidate === null) return null
-    const slop = options.hitSlop ?? 12
-    const rectAt =
-      getCharacterRect(textMap, candidate) ?? getCharacterRect(textMap, candidate - 1)
-    if (rectAt && pointInRect(clientX, clientY, rectAt, slop)) {
-      return candidate
-    }
-    return null
+    return verifyWordHitOffset(textMap, candidate, clientX, clientY, options.hitSlop ?? 12)
   }
 
   return findNearestOffsetByGeometry(textMap, probeX, probeY)

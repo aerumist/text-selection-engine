@@ -605,6 +605,7 @@ const ENGINE_CSS = `
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  touch-action: manipulation;
 }
 
 .custom-selectable input,
@@ -640,7 +641,6 @@ const ENGINE_CSS = `
   position: absolute;
   border-radius: 2px;
   pointer-events: none;
-  mix-blend-mode: multiply;
 }
 
 .tse-note-underline {
@@ -1005,6 +1005,7 @@ const ENGINE_CSS = `
   box-sizing: border-box;
   -webkit-user-select: text;
   user-select: text;
+  -webkit-touch-callout: default;
 }
 
 .tse-note-textarea::placeholder {
@@ -1070,6 +1071,25 @@ const ENGINE_CSS = `
   .tse-handle-knob {
     background: Highlight;
     border-color: Canvas;
+    forced-color-adjust: none;
+  }
+  .tse-selection-rect {
+    background-color: Highlight;
+    opacity: 0.35;
+    forced-color-adjust: none;
+  }
+  .tse-highlight-rect {
+    outline: 1px solid Highlight;
+    opacity: 0.45;
+    forced-color-adjust: none;
+  }
+  .tse-note-underline {
+    border-bottom-color: Highlight;
+    forced-color-adjust: none;
+  }
+  .tse-note-badge {
+    background: Highlight;
+    color: HighlightText;
     forced-color-adjust: none;
   }
 }
@@ -1177,6 +1197,29 @@ const coordinator = new CustomHighlightCoordinator();
 function supportsCustomHighlightApi() {
 	return typeof CSS !== "undefined" && "highlights" in CSS && Boolean(CSS.highlights) && typeof Highlight !== "undefined";
 }
+/**
+* Detects WebKit engines (Safari, iPadOS/iOS browsers including WKWebView/CriOS, and Playwright WebKit)
+* where `::highlight()` is suppressed inside `user-select: none` containers (WebKit Bug #278455).
+*/
+function isWebKitBrowser() {
+	if (typeof navigator === "undefined") return false;
+	const ua = navigator.userAgent || "";
+	if (/jsdom/i.test(ua)) return false;
+	if (/iPad|iPhone|iPod/i.test(ua) || /Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return true;
+	const hasAppleWebKit = /AppleWebKit\//i.test(ua);
+	const isNonWebKitEngine = /Chrome\/|Chromium\/|Edg\/|OPR\/|Android|Firefox\//i.test(ua);
+	return hasAppleWebKit && !isNonWebKitEngine;
+}
+function hasUserSelectNone(container) {
+	if (container.classList.contains("tse-selectable") || container.classList.contains("custom-selectable")) return true;
+	const inlineStyle = container.style;
+	if (inlineStyle.userSelect === "none" || inlineStyle.webkitUserSelect === "none") return true;
+	if (typeof getComputedStyle === "function") {
+		const computed = getComputedStyle(container);
+		if ((computed.userSelect || computed.getPropertyValue("-webkit-user-select") || computed.getPropertyValue("user-select")) === "none") return true;
+	}
+	return false;
+}
 var OverlayManager = class {
 	container;
 	instanceId;
@@ -1186,12 +1229,16 @@ var OverlayManager = class {
 	selectionBucket = null;
 	addedRelativeClass = false;
 	registeredHighlightKeys = /* @__PURE__ */ new Set();
-	constructor(container, instanceId, renderMode = "auto") {
+	constructor(container, instanceId, renderMode = "auto", options = {}) {
 		this.container = container;
 		this.instanceId = instanceId;
 		if (renderMode === "custom-highlight") this.useCustomHighlight = supportsCustomHighlightApi();
 		else if (renderMode === "overlay") this.useCustomHighlight = false;
-		else this.useCustomHighlight = supportsCustomHighlightApi();
+		else {
+			const userSelectDisabled = options.selectionEnabled === true || hasUserSelectNone(container);
+			if (isWebKitBrowser() && userSelectDisabled) this.useCustomHighlight = false;
+			else this.useCustomHighlight = supportsCustomHighlightApi();
+		}
 	}
 	ensureOverlayLayer() {
 		if (!this.overlayLayer) {
@@ -1376,17 +1423,23 @@ var SelectionRenderer = class {
 	}
 };
 // src/selection/gesture-recognizer.ts
-const MOUSE_DRAG_THRESHOLD_PX = 4;
+const DRAG_THRESHOLD_PX = 4;
+const LONG_PRESS_DRAG_THRESHOLD_PX = 8;
 var GestureRecognizer = class {
 	options;
 	activePointerId = null;
 	activePointerType = "";
 	startX = 0;
 	startY = 0;
+	lastX = 0;
+	lastY = 0;
+	dragRefX = 0;
+	dragRefY = 0;
 	startTarget = null;
 	longPressTimer = null;
 	longPressFired = false;
-	mouseDragging = false;
+	pointerDragging = false;
+	touchDragging = false;
 	cancelled = false;
 	suppressClickUntil = 0;
 	lastPointerTypeWasTouch = false;
@@ -1397,7 +1450,7 @@ var GestureRecognizer = class {
 		return this.lastPointerTypeWasTouch;
 	}
 	get isGestureActive() {
-		return this.longPressFired || this.mouseDragging;
+		return this.longPressFired || this.pointerDragging || this.touchDragging;
 	}
 	shouldSuppressClick() {
 		return Date.now() <= this.suppressClickUntil;
@@ -1406,7 +1459,8 @@ var GestureRecognizer = class {
 		if (e.pointerType === "mouse" && e.button !== 0) return;
 		this.lastPointerTypeWasTouch = e.pointerType !== "mouse";
 		if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-			this.cancelActiveGesture();
+			if (this.longPressFired) this.finishInterruptedGesture(e);
+			else this.cancelActiveGesture();
 			return;
 		}
 		this.resetGestureState();
@@ -1414,6 +1468,10 @@ var GestureRecognizer = class {
 		this.activePointerType = e.pointerType || "mouse";
 		this.startX = e.clientX;
 		this.startY = e.clientY;
+		this.lastX = e.clientX;
+		this.lastY = e.clientY;
+		this.dragRefX = e.clientX;
+		this.dragRefY = e.clientY;
 		this.startTarget = e.target;
 		if (this.activePointerType !== "mouse") {
 			const point = {
@@ -1428,6 +1486,8 @@ var GestureRecognizer = class {
 				if (this.cancelled || this.activePointerId !== point.pointerId) return;
 				if (this.options.onLongPress(point)) {
 					this.longPressFired = true;
+					this.dragRefX = this.lastX;
+					this.dragRefY = this.lastY;
 					this.suppressClickUntil = Date.now() + 600;
 				}
 			}, this.options.longPressDuration);
@@ -1435,22 +1495,27 @@ var GestureRecognizer = class {
 	}
 	handlePointerMove(e) {
 		if (this.activePointerId !== e.pointerId || this.cancelled) return;
+		this.lastX = e.clientX;
+		this.lastY = e.clientY;
+		if (this.longPressFired) {
+			this.handlePostLongPressMove(e);
+			return;
+		}
 		const dx = e.clientX - this.startX;
 		const dy = e.clientY - this.startY;
 		const distance = Math.hypot(dx, dy);
-		if (this.activePointerType !== "mouse") {
-			if (!this.longPressFired && this.longPressTimer !== null) {
-				if (distance > this.options.movementTolerance) {
-					this.clearLongPressTimer();
-					this.cancelled = true;
-				}
+		if (this.activePointerType === "touch") {
+			if (this.longPressTimer !== null && distance > this.options.movementTolerance) {
+				this.clearLongPressTimer();
+				this.cancelled = true;
 			}
 			return;
 		}
-		if (!this.options.desktopDragSelection) return;
-		if (!this.mouseDragging) {
-			if (distance >= MOUSE_DRAG_THRESHOLD_PX) {
-				this.mouseDragging = true;
+		if (this.activePointerType === "mouse" && !this.options.desktopDragSelection) return;
+		if (!this.pointerDragging) {
+			if (distance >= DRAG_THRESHOLD_PX) {
+				this.clearLongPressTimer();
+				this.pointerDragging = true;
 				this.suppressClickUntil = Date.now() + 300;
 				this.options.onDragStart({
 					clientX: this.startX,
@@ -1478,7 +1543,8 @@ var GestureRecognizer = class {
 	handlePointerUp(e) {
 		if (this.activePointerId !== e.pointerId) return;
 		const wasLongPress = this.longPressFired;
-		const wasDragging = this.mouseDragging;
+		const wasPointerDragging = this.pointerDragging;
+		const wasTouchDragging = this.touchDragging;
 		const wasCancelled = this.cancelled;
 		const pointerType = this.activePointerType;
 		this.clearLongPressTimer();
@@ -1489,10 +1555,17 @@ var GestureRecognizer = class {
 		}
 		if (wasLongPress) {
 			this.suppressClickUntil = Date.now() + 450;
+			if (wasTouchDragging) this.options.onDragEnd({
+				clientX: e.clientX,
+				clientY: e.clientY,
+				pointerId: e.pointerId,
+				pointerType,
+				target: e.target
+			});
 			this.resetGestureState();
 			return;
 		}
-		if (wasDragging) {
+		if (wasPointerDragging) {
 			this.suppressClickUntil = Date.now() + 250;
 			this.options.onDragEnd({
 				clientX: e.clientX,
@@ -1515,6 +1588,10 @@ var GestureRecognizer = class {
 	}
 	handlePointerCancel(e) {
 		if (this.activePointerId !== e.pointerId) return;
+		if (this.longPressFired) {
+			this.finishInterruptedGesture(e);
+			return;
+		}
 		this.cancelActiveGesture();
 	}
 	handleDoubleClick(e) {
@@ -1526,11 +1603,12 @@ var GestureRecognizer = class {
 		});
 	}
 	cancelActiveGesture() {
-		const hadActive = this.mouseDragging || this.longPressFired;
+		const hadActive = this.pointerDragging || this.touchDragging || this.longPressFired;
 		this.clearLongPressTimer();
 		this.cancelled = true;
 		this.activePointerId = null;
-		this.mouseDragging = false;
+		this.pointerDragging = false;
+		this.touchDragging = false;
 		this.longPressFired = false;
 		if (hadActive) this.options.onDragCancel();
 	}
@@ -1538,6 +1616,55 @@ var GestureRecognizer = class {
 		this.clearLongPressTimer();
 		this.activePointerId = null;
 		this.resetGestureState();
+	}
+	handlePostLongPressMove(e) {
+		const distance = Math.hypot(e.clientX - this.dragRefX, e.clientY - this.dragRefY);
+		if (!this.touchDragging) {
+			if (distance >= LONG_PRESS_DRAG_THRESHOLD_PX) {
+				this.touchDragging = true;
+				this.suppressClickUntil = Date.now() + 600;
+				this.options.onDragStart({
+					clientX: this.dragRefX,
+					clientY: this.dragRefY,
+					pointerId: e.pointerId,
+					pointerType: this.activePointerType,
+					target: this.startTarget,
+					fromLongPress: true
+				});
+				this.options.onDragMove({
+					clientX: e.clientX,
+					clientY: e.clientY,
+					pointerId: e.pointerId,
+					pointerType: this.activePointerType,
+					target: e.target
+				});
+			}
+		} else this.options.onDragMove({
+			clientX: e.clientX,
+			clientY: e.clientY,
+			pointerId: e.pointerId,
+			pointerType: this.activePointerType,
+			target: e.target
+		});
+	}
+	finishInterruptedGesture(e) {
+		const wasTouchDragging = this.touchDragging;
+		const pointerType = this.activePointerType;
+		const pointerId = this.activePointerId ?? e.pointerId;
+		this.clearLongPressTimer();
+		this.activePointerId = null;
+		this.longPressFired = false;
+		this.touchDragging = false;
+		this.pointerDragging = false;
+		this.cancelled = true;
+		this.suppressClickUntil = Date.now() + 450;
+		if (wasTouchDragging) this.options.onDragEnd({
+			clientX: this.lastX,
+			clientY: this.lastY,
+			pointerId,
+			pointerType,
+			target: e.target
+		});
 	}
 	clearLongPressTimer() {
 		if (this.longPressTimer !== null) {
@@ -1548,7 +1675,8 @@ var GestureRecognizer = class {
 	resetGestureState() {
 		this.clearLongPressTimer();
 		this.longPressFired = false;
-		this.mouseDragging = false;
+		this.pointerDragging = false;
+		this.touchDragging = false;
 		this.cancelled = false;
 		this.startTarget = null;
 	}
@@ -1598,7 +1726,7 @@ var PointerController = class {
 		const onPointerDown = (e) => {
 			if (!this.enabled) return;
 			if (isEditableTarget(e.target)) return;
-			if (e.pointerType === "mouse" && e.target instanceof Element && e.target.closest("button, input, textarea, select, [role=\"button\"]") && this.container.contains(e.target)) return;
+			if ((e.pointerType === "mouse" || e.pointerType === "pen") && e.target instanceof Element && e.target.closest("button, input, textarea, select, [role=\"button\"]") && this.container.contains(e.target)) return;
 			this.recognizer.handlePointerDown(e);
 		};
 		const onPointerMove = (e) => {
@@ -1638,10 +1766,21 @@ var PointerController = class {
 				e.stopPropagation();
 			}
 		};
+		const onTouchMove = (e) => {
+			if (!this.enabled) return;
+			if (this.recognizer.isGestureActive && e.cancelable) e.preventDefault();
+		};
+		const onDragStart = (e) => {
+			if (!this.enabled) return;
+			if (isEditableTarget(e.target)) return;
+			e.preventDefault();
+		};
 		this.container.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("pointermove", onPointerMove);
 		window.addEventListener("pointerup", onPointerUp);
 		window.addEventListener("pointercancel", onPointerCancel);
+		this.container.addEventListener("touchmove", onTouchMove, { passive: false });
+		this.container.addEventListener("dragstart", onDragStart);
 		this.container.addEventListener("dblclick", onDoubleClick);
 		this.container.addEventListener("selectstart", onSelectStart);
 		this.container.addEventListener("contextmenu", onContextMenu);
@@ -1651,6 +1790,8 @@ var PointerController = class {
 			window.removeEventListener("pointermove", onPointerMove);
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerCancel);
+			this.container.removeEventListener("touchmove", onTouchMove);
+			this.container.removeEventListener("dragstart", onDragStart);
 			this.container.removeEventListener("dblclick", onDoubleClick);
 			this.container.removeEventListener("selectstart", onSelectStart);
 			this.container.removeEventListener("contextmenu", onContextMenu);
@@ -1745,10 +1886,22 @@ var SelectionHandles = class {
 		const onContextMenu = (e) => {
 			e.preventDefault();
 		};
+		const onTouchStart = (e) => {
+			if (this.destroyed) return;
+			if (e.cancelable) e.preventDefault();
+			e.stopPropagation();
+		};
+		const onTouchMove = (e) => {
+			if (this.destroyed || this.activeKind !== kind) return;
+			if (e.cancelable) e.preventDefault();
+			e.stopPropagation();
+		};
 		handle.addEventListener("pointerdown", onPointerDown);
 		handle.addEventListener("pointermove", onPointerMove);
 		handle.addEventListener("pointerup", endDrag);
 		handle.addEventListener("pointercancel", endDrag);
+		handle.addEventListener("touchstart", onTouchStart, { passive: false });
+		handle.addEventListener("touchmove", onTouchMove, { passive: false });
 		handle.addEventListener("keydown", onKeyDown);
 		handle.addEventListener("contextmenu", onContextMenu);
 		this.cleanups.push(() => {
@@ -1756,6 +1909,8 @@ var SelectionHandles = class {
 			handle.removeEventListener("pointermove", onPointerMove);
 			handle.removeEventListener("pointerup", endDrag);
 			handle.removeEventListener("pointercancel", endDrag);
+			handle.removeEventListener("touchstart", onTouchStart);
+			handle.removeEventListener("touchmove", onTouchMove);
 			handle.removeEventListener("keydown", onKeyDown);
 			handle.removeEventListener("contextmenu", onContextMenu);
 		});
@@ -1877,6 +2032,15 @@ function findNearestOffsetByGeometry(textMap, clientX, clientY) {
 	}
 	return clamp(bestOffset, 0, textMap.charLength);
 }
+function verifyWordHitOffset(textMap, offset, clientX, clientY, slop) {
+	const rightRect = getCharacterRect(textMap, offset);
+	const leftRect = getCharacterRect(textMap, offset - 1);
+	if (leftRect && pointInRect(clientX, clientY, leftRect, 2)) return offset - 1;
+	if (rightRect && pointInRect(clientX, clientY, rightRect, 2)) return offset;
+	if (leftRect && pointInRect(clientX, clientY, leftRect, slop)) return offset - 1;
+	if (rightRect && pointInRect(clientX, clientY, rightRect, slop)) return offset;
+	return null;
+}
 /**
 * Resolves viewport coordinates `(clientX, clientY)` to a normalized `TextMap` character offset.
 */
@@ -1889,34 +2053,35 @@ function resolvePointToOffset(textMap, container, clientX, clientY, options = {}
 	}
 	const probeX = options.forWordHitTest ? clientX : clamp(clientX, containerRect.left + 1, Math.max(containerRect.left + 1, containerRect.right - 1));
 	const probeY = options.forWordHitTest ? clientY : clamp(clientY, containerRect.top + 1, Math.max(containerRect.top + 1, containerRect.bottom - 1));
+	let caretNode = null;
 	let caretOffset = null;
 	if (typeof doc.caretPositionFromPoint === "function") {
 		const pos = doc.caretPositionFromPoint(probeX, probeY);
-		if (pos && container.contains(pos.offsetNode)) caretOffset = textMap.domPointToCharOffset(pos.offsetNode, pos.offset);
+		if (pos && container.contains(pos.offsetNode)) {
+			caretNode = pos.offsetNode;
+			caretOffset = textMap.domPointToCharOffset(pos.offsetNode, pos.offset);
+		}
 	} else if (typeof doc.caretRangeFromPoint === "function") {
 		const range = doc.caretRangeFromPoint(probeX, probeY);
-		if (range && container.contains(range.startContainer)) caretOffset = textMap.domPointToCharOffset(range.startContainer, range.startOffset);
+		if (range && container.contains(range.startContainer)) {
+			caretNode = range.startContainer;
+			caretOffset = textMap.domPointToCharOffset(range.startContainer, range.startOffset);
+		}
+	}
+	if (caretOffset !== null && caretNode !== null && caretNode.nodeType !== Node.TEXT_NODE) {
+		const slop = options.hitSlop ?? 12;
+		const rightRect = getCharacterRect(textMap, caretOffset);
+		const leftRect = getCharacterRect(textMap, caretOffset - 1);
+		if (!(leftRect !== null && pointInRect(probeX, probeY, leftRect, slop) || rightRect !== null && pointInRect(probeX, probeY, rightRect, slop))) caretOffset = null;
 	}
 	if (caretOffset !== null) {
-		if (options.forWordHitTest) {
-			const rightRect = getCharacterRect(textMap, caretOffset);
-			const leftRect = getCharacterRect(textMap, caretOffset - 1);
-			const slop = options.hitSlop ?? 8;
-			if (leftRect && pointInRect(clientX, clientY, leftRect, 2)) return caretOffset - 1;
-			if (rightRect && pointInRect(clientX, clientY, rightRect, 2)) return caretOffset;
-			if (leftRect && pointInRect(clientX, clientY, leftRect, slop)) return caretOffset - 1;
-			if (rightRect && pointInRect(clientX, clientY, rightRect, slop)) return caretOffset;
-			return null;
-		}
+		if (options.forWordHitTest) return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 8);
 		return clamp(caretOffset, 0, textMap.charLength);
 	}
 	if (options.forWordHitTest) {
 		const candidate = findNearestOffsetByGeometry(textMap, clientX, clientY);
 		if (candidate === null) return null;
-		const slop = options.hitSlop ?? 12;
-		const rectAt = getCharacterRect(textMap, candidate) ?? getCharacterRect(textMap, candidate - 1);
-		if (rectAt && pointInRect(clientX, clientY, rectAt, slop)) return candidate;
-		return null;
+		return verifyWordHitOffset(textMap, candidate, clientX, clientY, options.hitSlop ?? 12);
 	}
 	return findNearestOffsetByGeometry(textMap, probeX, probeY);
 }
@@ -2040,6 +2205,7 @@ var SelectionManager = class {
 	getTextMap;
 	selectWordsOnLongPress;
 	dragAnchorOffset = null;
+	anchorSelectionRange = null;
 	handleFixedOffset = null;
 	rafPending = false;
 	pendingMovePoint = null;
@@ -2118,10 +2284,26 @@ var SelectionManager = class {
 		const textMap = this.getTextMap();
 		const offset = resolvePointToOffset(textMap, textMap.container, clientX, clientY);
 		if (offset === null) return;
+		this.anchorSelectionRange = null;
 		this.dragAnchorOffset = offset;
 		this.state.isSelecting = true;
 		this.state.activeAnnotationId = null;
 		this.events.emit("selectionstart", this.getSelection());
+	}
+	startDragFromSelection(clientX, clientY) {
+		const sel = this.state.selection;
+		if (!sel) {
+			this.startDragAtPoint(clientX, clientY);
+			return;
+		}
+		this.anchorSelectionRange = {
+			start: sel.startOffset,
+			end: sel.endOffset
+		};
+		this.dragAnchorOffset = sel.startOffset;
+		this.state.isSelecting = true;
+		this.state.activeAnnotationId = null;
+		this.events.emit("selectionstart", { ...sel });
 	}
 	extendDragToPoint(clientX, clientY) {
 		if (this.dragAnchorOffset === null) return;
@@ -2139,6 +2321,13 @@ var SelectionManager = class {
 			const textMap = this.getTextMap();
 			const focusOffset = resolvePointToOffset(textMap, textMap.container, pt.x, pt.y);
 			if (focusOffset === null) return;
+			const anchorRange = this.anchorSelectionRange;
+			if (anchorRange) {
+				if (focusOffset >= anchorRange.end) this.setSelectionOffsets(anchorRange.start, focusOffset, "forward", false);
+				else if (focusOffset <= anchorRange.start) this.setSelectionOffsets(focusOffset, anchorRange.end, "backward", false);
+				else this.setSelectionOffsets(anchorRange.start, anchorRange.end, "forward", false);
+				return;
+			}
 			const anchor = this.dragAnchorOffset;
 			if (focusOffset === anchor) {
 				if (this.state.selection !== null) {
@@ -2159,9 +2348,17 @@ var SelectionManager = class {
 		const textMap = this.getTextMap();
 		const focusOffset = resolvePointToOffset(textMap, textMap.container, clientX, clientY);
 		const anchor = this.dragAnchorOffset;
+		const anchorRange = this.anchorSelectionRange;
 		this.dragAnchorOffset = null;
+		this.anchorSelectionRange = null;
 		this.pendingMovePoint = null;
 		this.state.isSelecting = false;
+		if (anchorRange && focusOffset !== null) {
+			if (focusOffset >= anchorRange.end) this.setSelectionOffsets(anchorRange.start, focusOffset, "forward", true);
+			else if (focusOffset <= anchorRange.start) this.setSelectionOffsets(focusOffset, anchorRange.end, "backward", true);
+			else this.setSelectionOffsets(anchorRange.start, anchorRange.end, "forward", true);
+			return;
+		}
 		if (focusOffset !== null && focusOffset !== anchor) {
 			const direction = focusOffset >= anchor ? "forward" : "backward";
 			this.setSelectionOffsets(anchor, focusOffset, direction, true);
@@ -2231,6 +2428,7 @@ var SelectionManager = class {
 	cancelSelection() {
 		const hadSelection = this.state.selection !== null || this.state.isSelecting;
 		this.dragAnchorOffset = null;
+		this.anchorSelectionRange = null;
 		this.handleFixedOffset = null;
 		this.pendingMovePoint = null;
 		this.state.isSelecting = false;
@@ -2243,6 +2441,7 @@ var SelectionManager = class {
 	clearSelection() {
 		const hadSelection = this.state.selection !== null || this.state.activeAnnotationId !== null;
 		this.dragAnchorOffset = null;
+		this.anchorSelectionRange = null;
 		this.handleFixedOffset = null;
 		this.pendingMovePoint = null;
 		this.state.isSelecting = false;
@@ -2910,9 +3109,9 @@ var ToolbarController = class {
 		}
 		this.ensureHost();
 		const wasVisible = this.visible;
-		this.renderContents(ctx);
 		this.visible = true;
 		this.host.style.display = "block";
+		this.renderContents(ctx);
 		this.positionHost(anchorRect);
 		if (!wasVisible) {
 			this.host.removeAttribute("data-tse-open");
@@ -3110,8 +3309,7 @@ var ToolbarController = class {
 		actionsRow.append(cancelBtn, saveBtn);
 		wrapper.append(header, textarea, actionsRow);
 		this.host.replaceChildren(wrapper);
-		if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => textarea.focus());
-		else textarea.focus();
+		textarea.focus();
 	}
 	createIconButton(icon, label, ariaLabel, onClick) {
 		const btn = this.createButton("", ariaLabel, onClick);
@@ -3451,7 +3649,7 @@ var TextAnnotatorImpl = class {
 			if (!this.cachedTextMap) this.cachedTextMap = buildTextMap(this.container, selCfg.locale);
 			return this.cachedTextMap;
 		};
-		this.overlayManager = new OverlayManager(this.container, this.instanceId, options.renderMode ?? "auto");
+		this.overlayManager = new OverlayManager(this.container, this.instanceId, options.renderMode ?? "auto", { selectionEnabled });
 		this.selectionManager = new SelectionManager({
 			state: this.state,
 			events: this.events,
@@ -3526,7 +3724,8 @@ var TextAnnotatorImpl = class {
 			onDragStart: (point) => {
 				if (this.destroyed) return;
 				this.toolbarController?.hide();
-				this.selectionManager.startDragAtPoint(point.clientX, point.clientY);
+				if (point.fromLongPress) this.selectionManager.startDragFromSelection(point.clientX, point.clientY);
+				else this.selectionManager.startDragAtPoint(point.clientX, point.clientY);
 			},
 			onDragMove: (point) => {
 				if (this.destroyed) return;
@@ -3809,4 +4008,4 @@ var TextAnnotatorImpl = class {
 function createTextAnnotator(options) {
 	return new TextAnnotatorImpl(options);
 }
-export { getHandleAnchorPoints as _, TextMap as a, countGraphemes as c, getParagraphBoundaryAtOffset as d, getWordBoundaryAtOffset as f, createRangeFromOffsets as g, createCollapsedRangeAtOffset as h, getVisualViewportBounds as i, segmentGraphemes as l, supportsCustomHighlightApi as m, TypedEventEmitter as n, buildTextMap as o, resolvePointToOffset as p, computeToolbarPosition as r, collectTextTokens as s, createTextAnnotator as t, sliceByGrapheme as u, getSelectionBoundingRect as v, getSelectionClientRects as y };
+export { createRangeFromOffsets as _, TextMap as a, getSelectionClientRects as b, countGraphemes as c, getParagraphBoundaryAtOffset as d, getWordBoundaryAtOffset as f, createCollapsedRangeAtOffset as g, supportsCustomHighlightApi as h, getVisualViewportBounds as i, segmentGraphemes as l, isWebKitBrowser as m, TypedEventEmitter as n, buildTextMap as o, resolvePointToOffset as p, computeToolbarPosition as r, collectTextTokens as s, createTextAnnotator as t, sliceByGrapheme as u, getHandleAnchorPoints as v, getSelectionBoundingRect as y };

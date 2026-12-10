@@ -64,6 +64,10 @@ class CustomHighlightCoordinator {
 
 const coordinator = new CustomHighlightCoordinator()
 
+export interface OverlayManagerOptions {
+  selectionEnabled?: boolean
+}
+
 export function supportsCustomHighlightApi(): boolean {
   return (
     typeof CSS !== 'undefined' &&
@@ -71,6 +75,52 @@ export function supportsCustomHighlightApi(): boolean {
     Boolean((CSS as unknown as { highlights?: unknown }).highlights) &&
     typeof Highlight !== 'undefined'
   )
+}
+
+/**
+ * Detects WebKit engines (Safari, iPadOS/iOS browsers including WKWebView/CriOS, and Playwright WebKit)
+ * where `::highlight()` is suppressed inside `user-select: none` containers (WebKit Bug #278455).
+ */
+export function isWebKitBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  if (/jsdom/i.test(ua)) return false
+
+  const isIOSOrIPadOS =
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)
+  if (isIOSOrIPadOS) return true
+
+  const hasAppleWebKit = /AppleWebKit\//i.test(ua)
+  const isNonWebKitEngine = /Chrome\/|Chromium\/|Edg\/|OPR\/|Android|Firefox\//i.test(ua)
+  return hasAppleWebKit && !isNonWebKitEngine
+}
+
+function hasUserSelectNone(container: HTMLElement): boolean {
+  if (
+    container.classList.contains('tse-selectable') ||
+    container.classList.contains('custom-selectable')
+  ) {
+    return true
+  }
+
+  const inlineStyle = container.style as CSSStyleDeclaration & { webkitUserSelect?: string }
+  if (inlineStyle.userSelect === 'none' || inlineStyle.webkitUserSelect === 'none') {
+    return true
+  }
+
+  if (typeof getComputedStyle === 'function') {
+    const computed = getComputedStyle(container)
+    const userSelect =
+      computed.userSelect ||
+      computed.getPropertyValue('-webkit-user-select') ||
+      computed.getPropertyValue('user-select')
+    if (userSelect === 'none') {
+      return true
+    }
+  }
+
+  return false
 }
 
 export class OverlayManager {
@@ -84,7 +134,12 @@ export class OverlayManager {
   private addedRelativeClass = false
   private readonly registeredHighlightKeys = new Set<string>()
 
-  constructor(container: HTMLElement, instanceId: string, renderMode: RenderMode = 'auto') {
+  constructor(
+    container: HTMLElement,
+    instanceId: string,
+    renderMode: RenderMode = 'auto',
+    options: OverlayManagerOptions = {},
+  ) {
     this.container = container
     this.instanceId = instanceId
 
@@ -93,7 +148,12 @@ export class OverlayManager {
     } else if (renderMode === 'overlay') {
       this.useCustomHighlight = false
     } else {
-      this.useCustomHighlight = supportsCustomHighlightApi()
+      const userSelectDisabled = options.selectionEnabled === true || hasUserSelectNone(container)
+      if (isWebKitBrowser() && userSelectDisabled) {
+        this.useCustomHighlight = false
+      } else {
+        this.useCustomHighlight = supportsCustomHighlightApi()
+      }
     }
   }
 

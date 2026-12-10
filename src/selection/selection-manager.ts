@@ -22,6 +22,7 @@ export class SelectionManager {
   private readonly selectWordsOnLongPress: boolean
 
   private dragAnchorOffset: number | null = null
+  private anchorSelectionRange: { start: number; end: number } | null = null
   private handleFixedOffset: number | null = null
   private rafPending = false
   private pendingMovePoint: { x: number; y: number } | null = null
@@ -143,10 +144,24 @@ export class SelectionManager {
     const offset = resolvePointToOffset(textMap, textMap.container, clientX, clientY)
     if (offset === null) return
 
+    this.anchorSelectionRange = null
     this.dragAnchorOffset = offset
     this.state.isSelecting = true
     this.state.activeAnnotationId = null
     this.events.emit('selectionstart', this.getSelection())
+  }
+
+  startDragFromSelection(clientX: number, clientY: number): void {
+    const sel = this.state.selection
+    if (!sel) {
+      this.startDragAtPoint(clientX, clientY)
+      return
+    }
+    this.anchorSelectionRange = { start: sel.startOffset, end: sel.endOffset }
+    this.dragAnchorOffset = sel.startOffset
+    this.state.isSelecting = true
+    this.state.activeAnnotationId = null
+    this.events.emit('selectionstart', { ...sel })
   }
 
   extendDragToPoint(clientX: number, clientY: number): void {
@@ -164,6 +179,18 @@ export class SelectionManager {
       const textMap = this.getTextMap()
       const focusOffset = resolvePointToOffset(textMap, textMap.container, pt.x, pt.y)
       if (focusOffset === null) return
+
+      const anchorRange = this.anchorSelectionRange
+      if (anchorRange) {
+        if (focusOffset >= anchorRange.end) {
+          this.setSelectionOffsets(anchorRange.start, focusOffset, 'forward', false)
+        } else if (focusOffset <= anchorRange.start) {
+          this.setSelectionOffsets(focusOffset, anchorRange.end, 'backward', false)
+        } else {
+          this.setSelectionOffsets(anchorRange.start, anchorRange.end, 'forward', false)
+        }
+        return
+      }
 
       const anchor = this.dragAnchorOffset
       if (focusOffset === anchor) {
@@ -191,9 +218,22 @@ export class SelectionManager {
     const textMap = this.getTextMap()
     const focusOffset = resolvePointToOffset(textMap, textMap.container, clientX, clientY)
     const anchor = this.dragAnchorOffset
+    const anchorRange = this.anchorSelectionRange
     this.dragAnchorOffset = null
+    this.anchorSelectionRange = null
     this.pendingMovePoint = null
     this.state.isSelecting = false
+
+    if (anchorRange && focusOffset !== null) {
+      if (focusOffset >= anchorRange.end) {
+        this.setSelectionOffsets(anchorRange.start, focusOffset, 'forward', true)
+      } else if (focusOffset <= anchorRange.start) {
+        this.setSelectionOffsets(focusOffset, anchorRange.end, 'backward', true)
+      } else {
+        this.setSelectionOffsets(anchorRange.start, anchorRange.end, 'forward', true)
+      }
+      return
+    }
 
     if (focusOffset !== null && focusOffset !== anchor) {
       const direction: SelectionDirection = focusOffset >= anchor ? 'forward' : 'backward'
@@ -282,6 +322,7 @@ export class SelectionManager {
   cancelSelection(): void {
     const hadSelection = this.state.selection !== null || this.state.isSelecting
     this.dragAnchorOffset = null
+    this.anchorSelectionRange = null
     this.handleFixedOffset = null
     this.pendingMovePoint = null
     this.state.isSelecting = false
@@ -297,6 +338,7 @@ export class SelectionManager {
   clearSelection(): void {
     const hadSelection = this.state.selection !== null || this.state.activeAnnotationId !== null
     this.dragAnchorOffset = null
+    this.anchorSelectionRange = null
     this.handleFixedOffset = null
     this.pendingMovePoint = null
     this.state.isSelecting = false

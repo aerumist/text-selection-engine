@@ -72,10 +72,10 @@ export class PointerController {
     const onPointerDown = (e: PointerEvent) => {
       if (!this.enabled) return
       if (isEditableTarget(e.target)) return
-      // For mouse clicks on buttons/inputs, preserve native control interaction;
+      // For mouse/pen clicks on buttons/inputs, preserve native control interaction;
       // allow drag/long-press on links while preserving simple clicks on links.
       if (
-        e.pointerType === 'mouse' &&
+        (e.pointerType === 'mouse' || e.pointerType === 'pen') &&
         e.target instanceof Element &&
         e.target.closest('button, input, textarea, select, [role="button"]') &&
         this.container.contains(e.target)
@@ -141,10 +141,26 @@ export class PointerController {
       }
     }
 
+    const onTouchMove = (e: TouchEvent) => {
+      if (!this.enabled) return
+      // Prevent ancestor scrollers (.exam-scroll) from hijacking an active long-press drag or pen drag
+      if (this.recognizer.isGestureActive && e.cancelable) {
+        e.preventDefault()
+      }
+    }
+
+    const onDragStart = (e: DragEvent) => {
+      if (!this.enabled) return
+      if (isEditableTarget(e.target)) return
+      e.preventDefault()
+    }
+
     this.container.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
+    this.container.addEventListener('touchmove', onTouchMove, { passive: false })
+    this.container.addEventListener('dragstart', onDragStart)
     this.container.addEventListener('dblclick', onDoubleClick)
     this.container.addEventListener('selectstart', onSelectStart)
     this.container.addEventListener('contextmenu', onContextMenu)
@@ -155,6 +171,8 @@ export class PointerController {
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
+      this.container.removeEventListener('touchmove', onTouchMove)
+      this.container.removeEventListener('dragstart', onDragStart)
       this.container.removeEventListener('dblclick', onDoubleClick)
       this.container.removeEventListener('selectstart', onSelectStart)
       this.container.removeEventListener('contextmenu', onContextMenu)

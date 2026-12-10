@@ -115,10 +115,24 @@ export class SelectionHandles {
       e.preventDefault()
     }
 
+    const onTouchStart = (e: TouchEvent) => {
+      if (this.destroyed) return
+      if (e.cancelable) e.preventDefault()
+      e.stopPropagation()
+    }
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (this.destroyed || this.activeKind !== kind) return
+      if (e.cancelable) e.preventDefault()
+      e.stopPropagation()
+    }
+
     handle.addEventListener('pointerdown', onPointerDown)
     handle.addEventListener('pointermove', onPointerMove)
     handle.addEventListener('pointerup', endDrag)
     handle.addEventListener('pointercancel', endDrag)
+    handle.addEventListener('touchstart', onTouchStart, { passive: false })
+    handle.addEventListener('touchmove', onTouchMove, { passive: false })
     handle.addEventListener('keydown', onKeyDown)
     handle.addEventListener('contextmenu', onContextMenu)
 
@@ -127,6 +141,8 @@ export class SelectionHandles {
       handle.removeEventListener('pointermove', onPointerMove)
       handle.removeEventListener('pointerup', endDrag)
       handle.removeEventListener('pointercancel', endDrag)
+      handle.removeEventListener('touchstart', onTouchStart)
+      handle.removeEventListener('touchmove', onTouchMove)
       handle.removeEventListener('keydown', onKeyDown)
       handle.removeEventListener('contextmenu', onContextMenu)
     })

@@ -88,10 +88,9 @@ export class ToolbarController {
 
     this.ensureHost();
     const wasVisible = this.visible;
-    this.renderContents(ctx);
-
     this.visible = true;
     this.host!.style.display = "block";
+    this.renderContents(ctx);
     this.positionHost(anchorRect);
 
     if (!wasVisible) {
@@ -367,11 +366,8 @@ export class ToolbarController {
     wrapper.append(header, textarea, actionsRow);
     this.host.replaceChildren(wrapper);
 
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => textarea.focus());
-    } else {
-      textarea.focus();
-    }
+    // Focus synchronously inside the user-gesture click handler so iPadOS WKWebView opens the virtual keyboard.
+    textarea.focus();
   }
 
   private createIconButton(
