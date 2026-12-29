@@ -143,3 +143,21 @@ export function getScrollableAncestors(el: HTMLElement): Array<HTMLElement | Win
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
+
+/**
+ * Resolves where floating overlay UI (toolbar, selection handles) should mount so it
+ * stays visible inside the active fullscreen top layer when an ancestor is fullscreened.
+ */
+export function resolvePortalTarget(
+  container?: HTMLElement,
+  explicitTarget?: HTMLElement,
+): HTMLElement {
+  if (explicitTarget && explicitTarget.isConnected) {
+    return explicitTarget
+  }
+  const fs = typeof document !== 'undefined' ? document.fullscreenElement : null
+  if (fs instanceof HTMLElement && (!container || fs.contains(container))) {
+    return fs
+  }
+  return document.body
+}

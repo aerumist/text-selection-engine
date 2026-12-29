@@ -91,6 +91,11 @@ const ENGINE_CSS = `
   touch-action: manipulation;
 }
 
+.custom-selectable.tse-touch-selecting,
+.tse-selectable.tse-touch-selecting {
+  touch-action: none;
+}
+
 .custom-selectable input,
 .custom-selectable textarea,
 .custom-selectable [contenteditable="true"],

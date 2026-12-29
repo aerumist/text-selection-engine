@@ -24,6 +24,7 @@ export class PointerController {
   private readonly recognizer: GestureRecognizer
   private readonly cleanups: Array<() => void> = []
   private enabled: boolean
+  private capturedPointerId: number | null = null
 
   constructor(options: PointerControllerOptions) {
     this.container = options.container
@@ -42,6 +43,34 @@ export class PointerController {
       onDragCancel: options.onDragCancel,
       onDoubleClick: options.onDoubleClick,
       onTap: options.onTap,
+      onTouchSelectingChange: (active) => {
+        this.container.classList.toggle('tse-touch-selecting', active)
+      },
+      onCapturePointer: (pointerId) => {
+        this.capturedPointerId = pointerId
+        try {
+          if (typeof this.container.setPointerCapture === 'function') {
+            this.container.setPointerCapture(pointerId)
+          }
+        } catch {
+          // Ignore synthetic pointer events without an active pointerId
+        }
+      },
+      onReleasePointer: (pointerId) => {
+        if (this.capturedPointerId === pointerId) {
+          this.capturedPointerId = null
+        }
+        try {
+          if (
+            typeof this.container.hasPointerCapture === 'function' &&
+            this.container.hasPointerCapture(pointerId)
+          ) {
+            this.container.releasePointerCapture(pointerId)
+          }
+        } catch {
+          // Ignore
+        }
+      },
     })
 
     if (this.enabled) {
@@ -65,7 +94,7 @@ export class PointerController {
   }
 
   private removeSuppressionClasses(): void {
-    this.container.classList.remove('custom-selectable', 'tse-selectable')
+    this.container.classList.remove('custom-selectable', 'tse-selectable', 'tse-touch-selecting')
   }
 
   private bindEvents(): void {
@@ -98,6 +127,19 @@ export class PointerController {
     const onPointerCancel = (e: PointerEvent) => {
       if (!this.enabled) return
       this.recognizer.handlePointerCancel(e)
+    }
+
+    const onWindowBlur = () => {
+      if (!this.enabled) return
+      this.recognizer.handleWindowBlur()
+    }
+
+    const onLostPointerCapture = (e: PointerEvent) => {
+      if (!this.enabled) return
+      if (this.capturedPointerId === e.pointerId) {
+        this.capturedPointerId = null
+        this.recognizer.handleWindowBlur()
+      }
     }
 
     const onDoubleClick = (e: MouseEvent) => {
@@ -156,9 +198,11 @@ export class PointerController {
     }
 
     this.container.addEventListener('pointerdown', onPointerDown)
+    this.container.addEventListener('lostpointercapture', onLostPointerCapture)
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerCancel)
+    window.addEventListener('blur', onWindowBlur)
     this.container.addEventListener('touchmove', onTouchMove, { passive: false })
     this.container.addEventListener('dragstart', onDragStart)
     this.container.addEventListener('dblclick', onDoubleClick)
@@ -168,9 +212,11 @@ export class PointerController {
 
     this.cleanups.push(() => {
       this.container.removeEventListener('pointerdown', onPointerDown)
+      this.container.removeEventListener('lostpointercapture', onLostPointerCapture)
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('blur', onWindowBlur)
       this.container.removeEventListener('touchmove', onTouchMove)
       this.container.removeEventListener('dragstart', onDragStart)
       this.container.removeEventListener('dblclick', onDoubleClick)

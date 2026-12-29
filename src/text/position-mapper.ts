@@ -215,7 +215,7 @@ export function resolvePointToOffset(
 
   if (caretOffset !== null) {
     if (options.forWordHitTest) {
-      return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 8)
+      return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 12)
     }
 
     return clamp(caretOffset, 0, textMap.charLength)

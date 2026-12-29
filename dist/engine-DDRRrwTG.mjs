@@ -96,6 +96,16 @@ function getScrollableAncestors(el) {
 function clamp(value, min, max) {
 	return Math.min(Math.max(value, min), max);
 }
+/**
+* Resolves where floating overlay UI (toolbar, selection handles) should mount so it
+* stays visible inside the active fullscreen top layer when an ancestor is fullscreened.
+*/
+function resolvePortalTarget(container, explicitTarget) {
+	if (explicitTarget && explicitTarget.isConnected) return explicitTarget;
+	const fs = typeof document !== "undefined" ? document.fullscreenElement : null;
+	if (fs instanceof HTMLElement && (!container || fs.contains(container))) return fs;
+	return document.body;
+}
 // src/utils/id.ts
 let counter = 0;
 function generateId(prefix = "tse") {
@@ -606,6 +616,11 @@ const ENGINE_CSS = `
   user-select: none;
   -webkit-touch-callout: none;
   touch-action: manipulation;
+}
+
+.custom-selectable.tse-touch-selecting,
+.tse-selectable.tse-touch-selecting {
+  touch-action: none;
 }
 
 .custom-selectable input,
@@ -1459,9 +1474,10 @@ var GestureRecognizer = class {
 		if (e.pointerType === "mouse" && e.button !== 0) return;
 		this.lastPointerTypeWasTouch = e.pointerType !== "mouse";
 		if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-			if (this.longPressFired) this.finishInterruptedGesture(e);
+			const isMultiTouch = this.activePointerType === "touch" && e.pointerType === "touch";
+			if (this.longPressFired || this.pointerDragging || this.touchDragging) this.finishInterruptedGesture(e);
 			else this.cancelActiveGesture();
-			return;
+			if (isMultiTouch) return;
 		}
 		this.resetGestureState();
 		this.activePointerId = e.pointerId;
@@ -1489,6 +1505,7 @@ var GestureRecognizer = class {
 					this.dragRefX = this.lastX;
 					this.dragRefY = this.lastY;
 					this.suppressClickUntil = Date.now() + 600;
+					if (this.activePointerType === "touch") this.options.onTouchSelectingChange?.(true);
 				}
 			}, this.options.longPressDuration);
 		}
@@ -1517,6 +1534,7 @@ var GestureRecognizer = class {
 				this.clearLongPressTimer();
 				this.pointerDragging = true;
 				this.suppressClickUntil = Date.now() + 300;
+				this.options.onCapturePointer?.(e.pointerId);
 				this.options.onDragStart({
 					clientX: this.startX,
 					clientY: this.startY,
@@ -1549,6 +1567,8 @@ var GestureRecognizer = class {
 		const pointerType = this.activePointerType;
 		this.clearLongPressTimer();
 		this.activePointerId = null;
+		this.options.onReleasePointer?.(e.pointerId);
+		this.options.onTouchSelectingChange?.(false);
 		if (wasCancelled) {
 			this.resetGestureState();
 			return;
@@ -1594,6 +1614,14 @@ var GestureRecognizer = class {
 		}
 		this.cancelActiveGesture();
 	}
+	handleWindowBlur() {
+		if (this.activePointerId === null) return;
+		if (this.longPressFired || this.pointerDragging || this.touchDragging) {
+			this.finishInterruptedGesture();
+			return;
+		}
+		this.cancelActiveGesture();
+	}
 	handleDoubleClick(e) {
 		if (!this.options.doubleClickWordSelection) return;
 		this.options.onDoubleClick({
@@ -1604,16 +1632,21 @@ var GestureRecognizer = class {
 	}
 	cancelActiveGesture() {
 		const hadActive = this.pointerDragging || this.touchDragging || this.longPressFired;
+		const prevPointerId = this.activePointerId;
 		this.clearLongPressTimer();
 		this.cancelled = true;
 		this.activePointerId = null;
 		this.pointerDragging = false;
 		this.touchDragging = false;
 		this.longPressFired = false;
+		if (prevPointerId !== null) this.options.onReleasePointer?.(prevPointerId);
+		this.options.onTouchSelectingChange?.(false);
 		if (hadActive) this.options.onDragCancel();
 	}
 	destroy() {
 		this.clearLongPressTimer();
+		if (this.activePointerId !== null) this.options.onReleasePointer?.(this.activePointerId);
+		this.options.onTouchSelectingChange?.(false);
 		this.activePointerId = null;
 		this.resetGestureState();
 	}
@@ -1623,6 +1656,7 @@ var GestureRecognizer = class {
 			if (distance >= LONG_PRESS_DRAG_THRESHOLD_PX) {
 				this.touchDragging = true;
 				this.suppressClickUntil = Date.now() + 600;
+				this.options.onCapturePointer?.(e.pointerId);
 				this.options.onDragStart({
 					clientX: this.dragRefX,
 					clientY: this.dragRefY,
@@ -1648,9 +1682,9 @@ var GestureRecognizer = class {
 		});
 	}
 	finishInterruptedGesture(e) {
-		const wasTouchDragging = this.touchDragging;
+		const wasDragging = this.touchDragging || this.pointerDragging;
 		const pointerType = this.activePointerType;
-		const pointerId = this.activePointerId ?? e.pointerId;
+		const pointerId = this.activePointerId ?? e?.pointerId ?? 0;
 		this.clearLongPressTimer();
 		this.activePointerId = null;
 		this.longPressFired = false;
@@ -1658,12 +1692,14 @@ var GestureRecognizer = class {
 		this.pointerDragging = false;
 		this.cancelled = true;
 		this.suppressClickUntil = Date.now() + 450;
-		if (wasTouchDragging) this.options.onDragEnd({
+		this.options.onReleasePointer?.(pointerId);
+		this.options.onTouchSelectingChange?.(false);
+		if (wasDragging) this.options.onDragEnd({
 			clientX: this.lastX,
 			clientY: this.lastY,
 			pointerId,
 			pointerType,
-			target: e.target
+			target: e?.target ?? this.startTarget
 		});
 	}
 	clearLongPressTimer() {
@@ -1688,6 +1724,7 @@ var PointerController = class {
 	recognizer;
 	cleanups = [];
 	enabled;
+	capturedPointerId = null;
 	constructor(options) {
 		this.container = options.container;
 		this.enabled = options.enabled;
@@ -1703,7 +1740,22 @@ var PointerController = class {
 			onDragEnd: options.onDragEnd,
 			onDragCancel: options.onDragCancel,
 			onDoubleClick: options.onDoubleClick,
-			onTap: options.onTap
+			onTap: options.onTap,
+			onTouchSelectingChange: (active) => {
+				this.container.classList.toggle("tse-touch-selecting", active);
+			},
+			onCapturePointer: (pointerId) => {
+				this.capturedPointerId = pointerId;
+				try {
+					if (typeof this.container.setPointerCapture === "function") this.container.setPointerCapture(pointerId);
+				} catch {}
+			},
+			onReleasePointer: (pointerId) => {
+				if (this.capturedPointerId === pointerId) this.capturedPointerId = null;
+				try {
+					if (typeof this.container.hasPointerCapture === "function" && this.container.hasPointerCapture(pointerId)) this.container.releasePointerCapture(pointerId);
+				} catch {}
+			}
 		});
 		if (this.enabled) this.applySuppressionClasses();
 		this.bindEvents();
@@ -1720,7 +1772,7 @@ var PointerController = class {
 		this.container.classList.add("custom-selectable", "tse-selectable");
 	}
 	removeSuppressionClasses() {
-		this.container.classList.remove("custom-selectable", "tse-selectable");
+		this.container.classList.remove("custom-selectable", "tse-selectable", "tse-touch-selecting");
 	}
 	bindEvents() {
 		const onPointerDown = (e) => {
@@ -1740,6 +1792,17 @@ var PointerController = class {
 		const onPointerCancel = (e) => {
 			if (!this.enabled) return;
 			this.recognizer.handlePointerCancel(e);
+		};
+		const onWindowBlur = () => {
+			if (!this.enabled) return;
+			this.recognizer.handleWindowBlur();
+		};
+		const onLostPointerCapture = (e) => {
+			if (!this.enabled) return;
+			if (this.capturedPointerId === e.pointerId) {
+				this.capturedPointerId = null;
+				this.recognizer.handleWindowBlur();
+			}
 		};
 		const onDoubleClick = (e) => {
 			if (!this.enabled) return;
@@ -1776,9 +1839,11 @@ var PointerController = class {
 			e.preventDefault();
 		};
 		this.container.addEventListener("pointerdown", onPointerDown);
+		this.container.addEventListener("lostpointercapture", onLostPointerCapture);
 		window.addEventListener("pointermove", onPointerMove);
 		window.addEventListener("pointerup", onPointerUp);
 		window.addEventListener("pointercancel", onPointerCancel);
+		window.addEventListener("blur", onWindowBlur);
 		this.container.addEventListener("touchmove", onTouchMove, { passive: false });
 		this.container.addEventListener("dragstart", onDragStart);
 		this.container.addEventListener("dblclick", onDoubleClick);
@@ -1787,9 +1852,11 @@ var PointerController = class {
 		this.container.addEventListener("click", onClickCapture, true);
 		this.cleanups.push(() => {
 			this.container.removeEventListener("pointerdown", onPointerDown);
+			this.container.removeEventListener("lostpointercapture", onLostPointerCapture);
 			window.removeEventListener("pointermove", onPointerMove);
 			window.removeEventListener("pointerup", onPointerUp);
 			window.removeEventListener("pointercancel", onPointerCancel);
+			window.removeEventListener("blur", onWindowBlur);
 			this.container.removeEventListener("touchmove", onTouchMove);
 			this.container.removeEventListener("dragstart", onDragStart);
 			this.container.removeEventListener("dblclick", onDoubleClick);
@@ -1808,6 +1875,8 @@ var PointerController = class {
 // src/selection/selection-handles.ts
 var SelectionHandles = class {
 	callbacks;
+	container;
+	mountTarget;
 	layer;
 	startHandle;
 	endHandle;
@@ -1816,8 +1885,10 @@ var SelectionHandles = class {
 	activePointerId = null;
 	visible = false;
 	destroyed = false;
-	constructor(callbacks, passageId) {
+	constructor(callbacks, passageId, container, mountTarget) {
 		this.callbacks = callbacks;
+		this.container = container;
+		this.mountTarget = mountTarget;
 		this.layer = markEngineIgnore(document.createElement("div"));
 		this.layer.className = "tse-handles-layer";
 		if (passageId) this.layer.setAttribute("data-tse-passage", passageId);
@@ -1826,9 +1897,19 @@ var SelectionHandles = class {
 		this.startHandle = this.createHandleButton("start", "Adjust selection start");
 		this.endHandle = this.createHandleButton("end", "Adjust selection end");
 		this.layer.append(this.startHandle, this.endHandle);
-		document.body.appendChild(this.layer);
+		this.syncMountParent();
+		const onFullscreenChange = () => this.syncMountParent();
+		document.addEventListener("fullscreenchange", onFullscreenChange);
+		this.cleanups.push(() => {
+			document.removeEventListener("fullscreenchange", onFullscreenChange);
+		});
 		this.bindHandleEvents(this.startHandle, "start");
 		this.bindHandleEvents(this.endHandle, "end");
+	}
+	syncMountParent() {
+		if (this.destroyed) return;
+		const target = resolvePortalTarget(this.container, this.mountTarget);
+		if (target && this.layer.parentNode !== target) target.appendChild(this.layer);
 	}
 	createHandleButton(kind, label) {
 		const btn = markEngineIgnore(document.createElement("button"));
@@ -2075,7 +2156,7 @@ function resolvePointToOffset(textMap, container, clientX, clientY, options = {}
 		if (!(leftRect !== null && pointInRect(probeX, probeY, leftRect, slop) || rightRect !== null && pointInRect(probeX, probeY, rightRect, slop))) caretOffset = null;
 	}
 	if (caretOffset !== null) {
-		if (options.forWordHitTest) return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 8);
+		if (options.forWordHitTest) return verifyWordHitOffset(textMap, caretOffset, clientX, clientY, options.hitSlop ?? 12);
 		return clamp(caretOffset, 0, textMap.charLength);
 	}
 	if (options.forWordHitTest) {
@@ -2164,11 +2245,16 @@ function getWordBoundaryAtOffset(textMap, charOffset, options = {}) {
 	let target = segments[idx];
 	if (!target.isWordLike) {
 		if (!options.snapToAdjacentWord) return null;
+		const segText = textMap.normalizedText.slice(target.utf16Start, target.utf16End);
 		const prev = idx > 0 ? segments[idx - 1] : void 0;
 		const next = idx + 1 < segments.length ? segments[idx + 1] : void 0;
-		if (prev?.isWordLike && utf16Offset === target.utf16Start) target = prev;
-		else if (next?.isWordLike && utf16Offset === target.utf16End - 1) target = next;
-		else if (prev?.isWordLike && !/^\s+$/.test(textMap.normalizedText.slice(target.utf16Start, target.utf16End))) target = prev;
+		const prevWord = prev?.isWordLike ? prev : void 0;
+		const nextWord = next?.isWordLike ? next : void 0;
+		if (prevWord && nextWord) {
+			const distPrev = utf16Offset - target.utf16Start;
+			target = target.utf16End - 1 - utf16Offset < distPrev ? nextWord : prevWord;
+		} else if (prevWord && (!/^\s+$/.test(segText) || !segText.includes("\n"))) target = prevWord;
+		else if (nextWord && (!/^\s+$/.test(segText) || !segText.includes("\n"))) target = nextWord;
 		else return null;
 	}
 	const startOffset = textMap.normUtf16ToCharOffset(target.utf16Start);
@@ -3108,6 +3194,7 @@ var ToolbarController = class {
 			return;
 		}
 		this.ensureHost();
+		this.syncMountParent();
 		const wasVisible = this.visible;
 		this.visible = true;
 		this.host.style.display = "block";
@@ -3157,10 +3244,17 @@ var ToolbarController = class {
 		status.className = "tse-sr-only";
 		status.setAttribute("role", "status");
 		status.setAttribute("aria-live", "polite");
-		document.body.appendChild(status);
-		document.body.appendChild(host);
 		this.host = host;
 		this.statusEl = status;
+		this.syncMountParent();
+	}
+	syncMountParent() {
+		if (this.destroyed || !this.host || !this.statusEl) return;
+		const target = resolvePortalTarget(this.container, this.config.mountTarget);
+		if (target) {
+			if (this.statusEl.parentNode !== target) target.appendChild(this.statusEl);
+			if (this.host.parentNode !== target) target.appendChild(this.host);
+		}
 	}
 	announce(message) {
 		if (this.statusEl) this.statusEl.textContent = message;
@@ -3438,11 +3532,17 @@ var ToolbarController = class {
 				} else this.onOutsideDismiss();
 			}
 		};
+		const onFullscreenChange = () => {
+			this.syncMountParent();
+			if (this.visible && this.currentRect) this.positionHost(this.currentRect);
+		};
 		document.addEventListener("pointerdown", onDocPointerDown, true);
 		document.addEventListener("keydown", onKeyDown);
+		document.addEventListener("fullscreenchange", onFullscreenChange);
 		this.cleanups.push(() => {
 			document.removeEventListener("pointerdown", onDocPointerDown, true);
 			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("fullscreenchange", onFullscreenChange);
 		});
 	}
 	destroy() {
@@ -3674,7 +3774,7 @@ var TextAnnotatorImpl = class {
 				this.selectionManager.nudgeHandle(kind, delta);
 				this.syncToolbar();
 			}
-		}, this.passageId) : null;
+		}, this.passageId, this.container, tbCfg.mountTarget) : null;
 		this.selectionRenderer = new SelectionRenderer(this.overlayManager, this.handles, getTextMap);
 		this.annotationManager = new AnnotationManager({
 			state: this.state,

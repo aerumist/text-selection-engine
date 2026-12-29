@@ -1,4 +1,4 @@
-import { _ as ToolbarRenderContext, a as CreateNoteOptions, c as SelectionConfig, d as TextAnnotator, f as TextAnnotatorEvents, g as ToolbarConfig, h as ToolbarActionKind, i as CreateHighlightOptions, l as SelectionDirection, m as TextSelection, n as AnnotationType, o as HighlightColor, p as TextAnnotatorOptions, r as AnnotationsConfig, s as RenderMode, t as AnnotationPersistenceAdapter, u as TextAnnotation, v as UpdateAnnotationPatch } from "./index-qPzE6CtW.mjs";
+import { _ as ToolbarRenderContext, a as CreateNoteOptions, c as SelectionConfig, d as TextAnnotator, f as TextAnnotatorEvents, g as ToolbarConfig, h as ToolbarActionKind, i as CreateHighlightOptions, l as SelectionDirection, m as TextSelection, n as AnnotationType, o as HighlightColor, p as TextAnnotatorOptions, r as AnnotationsConfig, s as RenderMode, t as AnnotationPersistenceAdapter, u as TextAnnotation, v as UpdateAnnotationPatch } from "./index-BaGR1PNQ.mjs";
 export declare function createTextAnnotator(options: TextAnnotatorOptions): TextAnnotator;
 export declare class TypedEventEmitter<EventMap extends { [K in keyof EventMap]: (...args: never[]) => void; }> {
   private readonly listeners;

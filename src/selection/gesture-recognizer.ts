@@ -19,6 +19,9 @@ export interface GestureRecognizerOptions {
   onDragCancel: () => void
   onDoubleClick: (point: { clientX: number; clientY: number; target: EventTarget | null }) => void
   onTap: (point: GesturePoint, event: PointerEvent) => void
+  onTouchSelectingChange?: (active: boolean) => void
+  onCapturePointer?: (pointerId: number) => void
+  onReleasePointer?: (pointerId: number) => void
 }
 
 const DRAG_THRESHOLD_PX = 4
@@ -65,14 +68,19 @@ export class GestureRecognizer {
 
     this.lastPointerTypeWasTouch = e.pointerType !== 'mouse'
 
-    // Reject multi-touch (e.g. pinch-zoom) while preserving an already-completed long-press selection
+    // Reject multi-touch (e.g. pinch-zoom) while preserving an already-completed long-press selection.
+    // For mouse/pen (or pointer type switches after a missed pointerup), clean up the stale gesture
+    // and continue so the new interaction is not swallowed.
     if (this.activePointerId !== null && e.pointerId !== this.activePointerId) {
-      if (this.longPressFired) {
+      const isMultiTouch = this.activePointerType === 'touch' && e.pointerType === 'touch'
+      if (this.longPressFired || this.pointerDragging || this.touchDragging) {
         this.finishInterruptedGesture(e)
       } else {
         this.cancelActiveGesture()
       }
-      return
+      if (isMultiTouch) {
+        return
+      }
     }
 
     this.resetGestureState()
@@ -103,6 +111,9 @@ export class GestureRecognizer {
           this.dragRefX = this.lastX
           this.dragRefY = this.lastY
           this.suppressClickUntil = Date.now() + 600
+          if (this.activePointerType === 'touch') {
+            this.options.onTouchSelectingChange?.(true)
+          }
         }
       }, this.options.longPressDuration)
     }
@@ -140,6 +151,7 @@ export class GestureRecognizer {
         this.clearLongPressTimer()
         this.pointerDragging = true
         this.suppressClickUntil = Date.now() + 300
+        this.options.onCapturePointer?.(e.pointerId)
         this.options.onDragStart({
           clientX: this.startX,
           clientY: this.startY,
@@ -177,6 +189,8 @@ export class GestureRecognizer {
 
     this.clearLongPressTimer()
     this.activePointerId = null
+    this.options.onReleasePointer?.(e.pointerId)
+    this.options.onTouchSelectingChange?.(false)
 
     if (wasCancelled) {
       this.resetGestureState()
@@ -241,6 +255,15 @@ export class GestureRecognizer {
     this.cancelActiveGesture()
   }
 
+  handleWindowBlur(): void {
+    if (this.activePointerId === null) return
+    if (this.longPressFired || this.pointerDragging || this.touchDragging) {
+      this.finishInterruptedGesture()
+      return
+    }
+    this.cancelActiveGesture()
+  }
+
   handleDoubleClick(e: MouseEvent): void {
     if (!this.options.doubleClickWordSelection) return
     this.options.onDoubleClick({
@@ -252,12 +275,17 @@ export class GestureRecognizer {
 
   cancelActiveGesture(): void {
     const hadActive = this.pointerDragging || this.touchDragging || this.longPressFired
+    const prevPointerId = this.activePointerId
     this.clearLongPressTimer()
     this.cancelled = true
     this.activePointerId = null
     this.pointerDragging = false
     this.touchDragging = false
     this.longPressFired = false
+    if (prevPointerId !== null) {
+      this.options.onReleasePointer?.(prevPointerId)
+    }
+    this.options.onTouchSelectingChange?.(false)
     if (hadActive) {
       this.options.onDragCancel()
     }
@@ -265,6 +293,10 @@ export class GestureRecognizer {
 
   destroy(): void {
     this.clearLongPressTimer()
+    if (this.activePointerId !== null) {
+      this.options.onReleasePointer?.(this.activePointerId)
+    }
+    this.options.onTouchSelectingChange?.(false)
     this.activePointerId = null
     this.resetGestureState()
   }
@@ -275,6 +307,7 @@ export class GestureRecognizer {
       if (distance >= LONG_PRESS_DRAG_THRESHOLD_PX) {
         this.touchDragging = true
         this.suppressClickUntil = Date.now() + 600
+        this.options.onCapturePointer?.(e.pointerId)
         this.options.onDragStart({
           clientX: this.dragRefX,
           clientY: this.dragRefY,
@@ -302,10 +335,10 @@ export class GestureRecognizer {
     }
   }
 
-  private finishInterruptedGesture(e: PointerEvent): void {
-    const wasTouchDragging = this.touchDragging
+  private finishInterruptedGesture(e?: PointerEvent): void {
+    const wasDragging = this.touchDragging || this.pointerDragging
     const pointerType = this.activePointerType
-    const pointerId = this.activePointerId ?? e.pointerId
+    const pointerId = this.activePointerId ?? e?.pointerId ?? 0
     this.clearLongPressTimer()
     this.activePointerId = null
     this.longPressFired = false
@@ -313,13 +346,15 @@ export class GestureRecognizer {
     this.pointerDragging = false
     this.cancelled = true
     this.suppressClickUntil = Date.now() + 450
-    if (wasTouchDragging) {
+    this.options.onReleasePointer?.(pointerId)
+    this.options.onTouchSelectingChange?.(false)
+    if (wasDragging) {
       this.options.onDragEnd({
         clientX: this.lastX,
         clientY: this.lastY,
         pointerId,
         pointerType,
-        target: e.target,
+        target: e?.target ?? this.startTarget,
       })
     }
   }

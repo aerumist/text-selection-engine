@@ -1,4 +1,4 @@
-import { markEngineIgnore } from '../utils/dom'
+import { markEngineIgnore, resolvePortalTarget } from '../utils/dom'
 import type { HandleAnchorPoints } from './selection-geometry'
 
 export type HandleKind = 'start' | 'end'
@@ -12,6 +12,8 @@ export interface SelectionHandlesCallbacks {
 
 export class SelectionHandles {
   private readonly callbacks: SelectionHandlesCallbacks
+  private readonly container?: HTMLElement
+  private readonly mountTarget?: HTMLElement
   private readonly layer: HTMLDivElement
   private readonly startHandle: HTMLButtonElement
   private readonly endHandle: HTMLButtonElement
@@ -21,8 +23,15 @@ export class SelectionHandles {
   private visible = false
   private destroyed = false
 
-  constructor(callbacks: SelectionHandlesCallbacks, passageId?: string) {
+  constructor(
+    callbacks: SelectionHandlesCallbacks,
+    passageId?: string,
+    container?: HTMLElement,
+    mountTarget?: HTMLElement,
+  ) {
     this.callbacks = callbacks
+    this.container = container
+    this.mountTarget = mountTarget
 
     this.layer = markEngineIgnore(document.createElement('div'))
     this.layer.className = 'tse-handles-layer'
@@ -34,10 +43,24 @@ export class SelectionHandles {
     this.endHandle = this.createHandleButton('end', 'Adjust selection end')
 
     this.layer.append(this.startHandle, this.endHandle)
-    document.body.appendChild(this.layer)
+    this.syncMountParent()
+
+    const onFullscreenChange = () => this.syncMountParent()
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    this.cleanups.push(() => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange)
+    })
 
     this.bindHandleEvents(this.startHandle, 'start')
     this.bindHandleEvents(this.endHandle, 'end')
+  }
+
+  private syncMountParent(): void {
+    if (this.destroyed) return
+    const target = resolvePortalTarget(this.container, this.mountTarget)
+    if (target && this.layer.parentNode !== target) {
+      target.appendChild(this.layer)
+    }
   }
 
   private createHandleButton(kind: HandleKind, label: string): HTMLButtonElement {

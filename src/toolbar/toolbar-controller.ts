@@ -3,7 +3,7 @@ import type {
   ToolbarConfig,
   ToolbarRenderContext,
 } from "../types";
-import { markEngineIgnore } from "../utils/dom";
+import { markEngineIgnore, resolvePortalTarget } from "../utils/dom";
 import { resolveHighlightColor } from "../utils/styles";
 import { computeToolbarPosition } from "./toolbar-positioner";
 
@@ -87,6 +87,7 @@ export class ToolbarController {
     }
 
     this.ensureHost();
+    this.syncMountParent();
     const wasVisible = this.visible;
     this.visible = true;
     this.host!.style.display = "block";
@@ -147,11 +148,23 @@ export class ToolbarController {
     status.className = "tse-sr-only";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    document.body.appendChild(status);
 
-    document.body.appendChild(host);
     this.host = host;
     this.statusEl = status;
+    this.syncMountParent();
+  }
+
+  private syncMountParent(): void {
+    if (this.destroyed || !this.host || !this.statusEl) return;
+    const target = resolvePortalTarget(this.container, this.config.mountTarget);
+    if (target) {
+      if (this.statusEl.parentNode !== target) {
+        target.appendChild(this.statusEl);
+      }
+      if (this.host.parentNode !== target) {
+        target.appendChild(this.host);
+      }
+    }
   }
 
   private announce(message: string): void {
@@ -558,11 +571,20 @@ export class ToolbarController {
       }
     };
 
+    const onFullscreenChange = () => {
+      this.syncMountParent();
+      if (this.visible && this.currentRect) {
+        this.positionHost(this.currentRect);
+      }
+    };
+
     document.addEventListener("pointerdown", onDocPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     this.cleanups.push(() => {
       document.removeEventListener("pointerdown", onDocPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
     });
   }
 

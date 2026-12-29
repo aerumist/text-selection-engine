@@ -129,6 +129,8 @@ class TextAnnotatorImpl implements TextAnnotator {
             },
           },
           this.passageId,
+          this.container,
+          tbCfg.mountTarget,
         )
       : null
 

@@ -136,14 +136,21 @@ export function getWordBoundaryAtOffset(
     if (!options.snapToAdjacentWord) {
       return null
     }
+    const segText = textMap.normalizedText.slice(target.utf16Start, target.utf16End)
     const prev = idx > 0 ? segments[idx - 1] : undefined
     const next = idx + 1 < segments.length ? segments[idx + 1] : undefined
-    if (prev?.isWordLike && utf16Offset === target.utf16Start) {
-      target = prev
-    } else if (next?.isWordLike && utf16Offset === target.utf16End - 1) {
-      target = next
-    } else if (prev?.isWordLike && !/^\s+$/.test(textMap.normalizedText.slice(target.utf16Start, target.utf16End))) {
-      target = prev
+    const prevWord = prev?.isWordLike ? prev : undefined
+    const nextWord = next?.isWordLike ? next : undefined
+
+    if (prevWord && nextWord) {
+      // Pick whichever adjacent word boundary is closer; prefer prev on tie / start of separator.
+      const distPrev = utf16Offset - target.utf16Start
+      const distNext = target.utf16End - 1 - utf16Offset
+      target = distNext < distPrev ? nextWord : prevWord
+    } else if (prevWord && (!/^\s+$/.test(segText) || !segText.includes('\n'))) {
+      target = prevWord
+    } else if (nextWord && (!/^\s+$/.test(segText) || !segText.includes('\n'))) {
+      target = nextWord
     } else {
       return null
     }

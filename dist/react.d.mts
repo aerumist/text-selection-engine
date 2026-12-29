@@ -1,5 +1,5 @@
 import { CSSProperties, ReactNode, RefObject } from "react";
-import { c as SelectionConfig, d as TextAnnotator, g as ToolbarConfig, m as TextSelection, r as AnnotationsConfig, s as RenderMode, u as TextAnnotation } from "./index-qPzE6CtW.mjs";
+import { c as SelectionConfig, d as TextAnnotator, g as ToolbarConfig, m as TextSelection, r as AnnotationsConfig, s as RenderMode, u as TextAnnotation } from "./index-BaGR1PNQ.mjs";
 interface AnnotatablePassageProps {
   passageId: string;
   content?: ReactNode;

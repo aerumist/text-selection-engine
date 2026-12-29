@@ -281,6 +281,31 @@ async function run() {
     assert.ok(toolbarBox.x >= 0 && toolbarBox.y >= 0)
     assert.ok(toolbarBox.x + toolbarBox.width <= 1280)
 
+    // Verify fullscreen parent re-mounting keeps toolbar and handles inside document.fullscreenElement
+    await dPage.evaluate(async () => {
+      const p1 = document.getElementById('passage-1')
+      await p1.requestFullscreen()
+    })
+    const ptUrbanFs = await getWordPoint(dPage, '#passage-1', 'urbanization')
+    assert.ok(ptUrbanFs)
+    await dPage.mouse.dblclick(ptUrbanFs.x, ptUrbanFs.y)
+    const fsCheck = await dPage.evaluate(() => {
+      const fsEl = document.fullscreenElement
+      const tb = document.querySelector('.tse-toolbar-host[data-tse-passage="ielts-passage-1"]')
+      const hl = document.querySelector('.tse-handles-layer[data-tse-passage="ielts-passage-1"]')
+      return {
+        isFs: fsEl === document.getElementById('passage-1'),
+        tbInFs: Boolean(fsEl && tb && fsEl.contains(tb)),
+        hlInFs: Boolean(fsEl && hl && fsEl.contains(hl)),
+        tbVisible: tb ? getComputedStyle(tb).display !== 'none' : false,
+      }
+    })
+    assert.equal(fsCheck.isFs, true, 'passage-1 should be fullscreenElement')
+    assert.equal(fsCheck.tbInFs, true, 'Toolbar must mount inside fullscreenElement')
+    assert.equal(fsCheck.hlInFs, true, 'Handles layer must mount inside fullscreenElement')
+    assert.equal(fsCheck.tbVisible, true, 'Toolbar must be visible in fullscreen')
+    await dPage.evaluate(() => document.exitFullscreen())
+
     await desktopContext.close()
 
     // 3. iPadOS / WebKit behavior emulation suite (overlay fallback, pointercancel resilience,

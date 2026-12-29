@@ -81,6 +81,8 @@ interface ToolbarConfig {
   onHide?: () => void;
   /** Optional hook to supply custom toolbar DOM inside the floating host. */
   render?: (context: ToolbarRenderContext) => HTMLElement | null;
+  /** Optional portal target element for toolbar DOM (defaults to fullscreenElement if enclosing container, else document.body). */
+  mountTarget?: HTMLElement;
 }
 type RenderMode = 'auto' | 'custom-highlight' | 'overlay';
 interface TextAnnotatorEvents {

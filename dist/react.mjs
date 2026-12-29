@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useRef } from "react";
-import { t as createTextAnnotator } from "./engine-BpH1smgO.mjs";
+import { t as createTextAnnotator } from "./engine-DDRRrwTG.mjs";
 import { jsx } from "react/jsx-runtime";
 // src/adapters/react/useTextAnnotator.ts
 /**

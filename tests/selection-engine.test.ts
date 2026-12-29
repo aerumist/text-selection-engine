@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { buildTextMap, createTextAnnotator, resolvePointToOffset, type TextSelection } from '../src'
+import {
+  buildTextMap,
+  createTextAnnotator,
+  getWordBoundaryAtOffset,
+  resolvePointToOffset,
+  type TextSelection,
+} from '../src'
 
 function dispatchPointer(
   target: EventTarget,
@@ -90,6 +96,7 @@ describe('Custom Text Selection Engine', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    delete (document as unknown as Record<string, unknown>).fullscreenElement
     delete (document as unknown as Record<string, unknown>).caretRangeFromPoint
     delete (document as unknown as Record<string, unknown>).caretPositionFromPoint
     delete (Range.prototype as unknown as Record<string, unknown>).getBoundingClientRect
@@ -612,5 +619,120 @@ describe('Custom Text Selection Engine', () => {
       forWordHitTest: true,
     })
     expect(wordHitFromNull).toBe(11)
+  })
+
+  test('recovers cleanly from missed pointerup / window blur without swallowing next mouse drag', () => {
+    const container = document.createElement('div')
+    const p = document.createElement('p')
+    const textNode = document.createTextNode('First second third')
+    p.appendChild(textNode)
+    container.appendChild(p)
+    document.body.appendChild(container)
+
+    setupLinearGeometry(container)
+    mockCaretRangeForTextNode(textNode, (x) => Math.floor(x / 10))
+
+    const annotator = createTextAnnotator({
+      container,
+      passageId: 'p-blur-recovery',
+      renderMode: 'overlay',
+    })
+    cleanups.push(() => annotator.destroy())
+
+    // Start mouse drag, move, then lose focus (missed pointerup)
+    dispatchPointer(p, 'pointerdown', { pointerId: 40, pointerType: 'mouse', clientX: 0, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 40, pointerType: 'mouse', clientX: 50, clientY: 15 })
+    window.dispatchEvent(new Event('blur'))
+    expect(annotator.getSelection()?.selectedText).toBe('First')
+
+    // Next mouse drag with a different pointerId must NOT be swallowed
+    dispatchPointer(p, 'pointerdown', { pointerId: 41, pointerType: 'mouse', clientX: 60, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 41, pointerType: 'mouse', clientX: 120, clientY: 15 })
+    dispatchPointer(window, 'pointerup', { pointerId: 41, pointerType: 'mouse', clientX: 120, clientY: 15 })
+    expect(annotator.getSelection()?.selectedText).toBe('second')
+
+    // Even without window blur, a new mouse pointerId after missed pointerup recovers immediately
+    dispatchPointer(p, 'pointerdown', { pointerId: 42, pointerType: 'mouse', clientX: 0, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 42, pointerType: 'mouse', clientX: 50, clientY: 15 })
+    dispatchPointer(p, 'pointerdown', { pointerId: 43, pointerType: 'mouse', clientX: 130, clientY: 15 })
+    dispatchPointer(window, 'pointermove', { pointerId: 43, pointerType: 'mouse', clientX: 180, clientY: 15 })
+    dispatchPointer(window, 'pointerup', { pointerId: 43, pointerType: 'mouse', clientX: 180, clientY: 15 })
+    expect(annotator.getSelection()?.selectedText).toBe('third')
+  })
+
+  test('toggles tse-touch-selecting class on touch long-press and snaps inter-word punctuation/spaces', () => {
+    vi.useFakeTimers()
+
+    const container = document.createElement('div')
+    const p = document.createElement('p')
+    const textNode = document.createTextNode('Alpha,  beta')
+    p.appendChild(textNode)
+    container.appendChild(p)
+    document.body.appendChild(container)
+
+    const textMap = buildTextMap(container)
+    // Normalized text is "Alpha, beta" (segment ", " is offsets 5..7):
+    // offset 5 (',') is closer to 'Alpha', offset 6 (' ') is closer to 'beta'
+    expect(getWordBoundaryAtOffset(textMap, 5, { snapToAdjacentWord: true })?.text).toBe('Alpha')
+    expect(getWordBoundaryAtOffset(textMap, 6, { snapToAdjacentWord: true })?.text).toBe('beta')
+    expect(getWordBoundaryAtOffset(textMap, 7, { snapToAdjacentWord: true })?.text).toBe('beta')
+
+    setupLinearGeometry(container)
+    mockCaretRangeForTextNode(textNode, (x) => Math.floor(x / 10))
+
+    const annotator = createTextAnnotator({
+      container,
+      passageId: 'p-touch-class',
+      renderMode: 'overlay',
+      selection: { longPressDuration: 400 },
+    })
+    cleanups.push(() => annotator.destroy())
+
+    dispatchPointer(p, 'pointerdown', { pointerId: 50, pointerType: 'touch', clientX: 25, clientY: 15 })
+    expect(container.classList.contains('tse-touch-selecting')).toBe(false)
+
+    vi.advanceTimersByTime(400)
+    expect(container.classList.contains('tse-touch-selecting')).toBe(true)
+
+    dispatchPointer(window, 'pointerup', { pointerId: 50, pointerType: 'touch', clientX: 25, clientY: 15 })
+    expect(container.classList.contains('tse-touch-selecting')).toBe(false)
+  })
+
+  test('re-parents toolbar and handles into fullscreenElement on fullscreenchange', () => {
+    const fsRoot = document.createElement('div')
+    const container = document.createElement('div')
+    container.innerHTML = '<p>Fullscreen passage text</p>'
+    fsRoot.appendChild(container)
+    document.body.appendChild(fsRoot)
+    setupLinearGeometry(container)
+
+    const annotator = createTextAnnotator({
+      container,
+      passageId: 'p-fs',
+      renderMode: 'overlay',
+    })
+    cleanups.push(() => annotator.destroy())
+
+    annotator.setSelection(0, 10)
+    const toolbar = document.querySelector('.tse-toolbar-host') as HTMLElement
+    const handles = document.querySelector('.tse-handles-layer') as HTMLElement
+    expect(toolbar.parentElement).toBe(document.body)
+    expect(handles.parentElement).toBe(document.body)
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fsRoot,
+    })
+    document.dispatchEvent(new Event('fullscreenchange'))
+    expect(toolbar.parentElement).toBe(fsRoot)
+    expect(handles.parentElement).toBe(fsRoot)
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => null,
+    })
+    document.dispatchEvent(new Event('fullscreenchange'))
+    expect(toolbar.parentElement).toBe(document.body)
+    expect(handles.parentElement).toBe(document.body)
   })
 })
